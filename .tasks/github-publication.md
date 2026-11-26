@@ -10,4 +10,11 @@
 - Git按仓库配置OpenSSL TLS后端，仍验证证书，未改全局配置。提交作者使用YYT-0901与GitHub noreply邮箱，不使用工作邮箱。
 - verify：检查、构建、提交后确认干净工作区；推送后比较本地HEAD与远程main，检查GitHub文件/私有标记与CI。
 
-推送和远程CI的实际结果在执行完成后记录，不把创建空仓库当作项目上传完成。
+## 实际结果
+
+- 已推送到指定仓库 `https://github.com/YYT-0901/DateMe.git` 的main分支。
+- 应用提交：`9c6f608224ce72243593e7f6f18bcae377708a80`；首次推送后本地HEAD与远程refs/heads/main逐字一致，main已跟踪origin/main，工作区干净。
+- 推送前scripts/dev.ps1 check与独立产物构建通过；121个入库文件未包含.env/.local/bin，暂存对象凭据特征扫描无发现，原始需求快照哈希保留。
+- 字节保留的原始需求末尾空行未修改；其余暂存文件diff --check通过。
+- GitHub仓库已在浏览器确认Private。Git认证在系统用户下执行，仅按单次命令信任这个已核实的仓库路径，未设置全局safe.directory或放宽其他仓库。
+- GitHub Actions结果尚未核验，不记为通过；本轮只完成用户指定的仓库创建/提交/推送，没有网站部署。

@@ -72,7 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 integration
 
 集成测试显式迁移测试库，写入并清理自己创建的记录，验证真正的并发确认、字段权限、审批/版本链、回滚、开始边界、OTP/会话及发件恢复。结束后关闭该终端，避免把测试库配置带入正常启动。
 
-真实 API/浏览器联调入口为 [scripts/check-api.py](scripts/check-api.py)、[scripts/check-browser.cjs](scripts/check-browser.cjs)，步骤见 [验证记录](.tasks/implementation.md)。浏览器验证才需要可选 Playwright；不作为应用运行依赖。CI 已更新，尚未推送或触发远程执行。Docker 路径本机未执行。
+真实 API/浏览器联调入口为 [scripts/check-api.py](scripts/check-api.py)、[scripts/check-browser.cjs](scripts/check-browser.cjs)，步骤见 [验证记录](.tasks/implementation.md)。浏览器验证才需要可选 Playwright；不作为应用运行依赖。项目已推送到 [GitHub](https://github.com/YYT-0901/DateMe)，远程 CI 以 [Actions](https://github.com/YYT-0901/DateMe/actions) 实际结果为准。Docker 路径本机未执行。
 
 ## 项目入口
 

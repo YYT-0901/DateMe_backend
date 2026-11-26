@@ -72,3 +72,5 @@ MYSQL_*其余配置按README/.env准备，测试服务器必须连接指定测�
 - 原始父目录project.md在本轮检查时已不存在，但库内需求来源快照哈希保持一致，没有重建或覆盖父目录文件。
 
 正式启动/开发入口为README、AGENTS、rules/skill/.memories及需求v0.4，不再使用模板初始化流程。没有commit、push、发布外部网站或操作团队资源。
+
+后续用户已授权创建GitHub仓库并推送；该操作及结果独立记录在[github-publication.md](github-publication.md)，不改变以上业务实现时点的历史记录。
