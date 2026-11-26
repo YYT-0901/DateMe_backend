@@ -1,5 +1,9 @@
 # DateMe 任务入口
 
+- [预约时间设置调整](availability-ui-adjustments.md)：统一控件与布局、新注册默认时间、暂停后保留输入及首页直接覆盖。
+
+- [Daily availability and date overrides](default-availability.md): REQ-003 daily defaults, custom dates, closed days and verification.
+
 - [GitHub首次发布](github-publication.md)：用户授权新建私有DateMe仓库，提交排除项、推送与远程验证。
 
 - [正式应用实现](implementation.md)：按用户确认原型落地，真实接口/浏览器/数据库验证。

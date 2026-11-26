@@ -65,6 +65,15 @@ type Availability struct {
 	StartsAt time.Time
 	EndsAt   time.Time
 }
+
+// An empty Day identifies the daily default; other values are owner-local dates.
+type AvailabilityRule struct {
+	OwnerID     string `gorm:"primaryKey;size:32"`
+	Day         string `gorm:"primaryKey;size:10"`
+	Closed      bool
+	StartMinute int
+	EndMinute   int
+}
 type Activity struct {
 	ID          string `gorm:"primaryKey;size:32"`
 	BookingID   *string

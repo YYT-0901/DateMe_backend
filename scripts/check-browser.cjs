@@ -15,6 +15,7 @@ const title = "一起逛逛新书店 " + Date.now();
 let browser;
 
 async function check(name, fn) {
+  if (process.env.DATEME_BROWSER_CHECK && !name.includes(process.env.DATEME_BROWSER_CHECK)) return;
   await fn();
   results.push({ name, status: "passed" });
   console.log("PASS", name);
@@ -39,6 +40,7 @@ async function login(key, mobile = false) {
   return page;
 }
 async function nav(page, name) {
+  await page.locator('body:not([data-busy="true"])').waitFor();
   await page
     .locator(".nav")
     .getByRole("button", { name: new RegExp("^" + name) })
@@ -165,9 +167,11 @@ async function main() {
         bookingID = pending.id;
         await refreshed(b);
         await nav(b, "预约");
+        const accepted = b.waitForResponse(r => r.url().endsWith("/api/bookings/reply") && r.request().method() === "POST");
         await card(b, bookingID)
           .getByRole("button", { name: "接受预约" })
           .click();
+        assert.equal((await accepted).status(), 200);
         await refreshed(a);
         await nav(a, "预约");
         await a.getByRole("button", { name: "全部预约", exact: true }).click();
@@ -307,6 +311,64 @@ async function main() {
         );
       },
     );
+    await check("daily defaults and date overrides persist through the real UI", async function () {
+      const page = await login("a");
+      await nav(page, "偏好设置");
+      assert.equal(await page.locator('[name="defaultClosed"]').isChecked(), false);
+      assert.equal(await page.locator('[name="defaultStart"]').inputValue(), "09:00");
+      assert.equal(await page.locator('[name="defaultEnd"]').inputValue(), "21:00");
+      assert.equal(await page.locator('#default-start').getAttribute('type'), await page.locator('#default-end').getAttribute('type'));
+      await page.locator('[name="defaultClosed"]').check();
+      assert.equal(await page.locator('[name="defaultStart"]').isEnabled(), true);
+      assert.equal(await page.locator('[name="defaultEnd"]').isEnabled(), true);
+      await page.locator('[name="defaultStart"]').fill("09:30");
+      await page.locator('[name="defaultEnd"]').fill("21:30");
+      const saved = page.waitForResponse(r => r.url().endsWith("/api/preferences") && r.request().method() === "POST");
+      await page.locator('#settings-form button[type="submit"]').click();
+      assert.equal((await saved).status(), 200);
+      await refreshed(page);
+      await nav(page, "偏好设置");
+      assert.equal(await page.locator('[name="defaultClosed"]').isChecked(), true);
+      assert.equal(await page.locator('[name="defaultStart"]').inputValue(), "09:30");
+      assert.equal(await page.locator('[name="defaultEnd"]').inputValue(), "21:30");
+      assert.equal(await page.locator('[name="defaultStart"]').isEnabled(), true);
+      await page.locator('[name="defaultClosed"]').uncheck();
+      const reopened = page.waitForResponse(r => r.url().endsWith("/api/preferences") && r.request().method() === "POST");
+      await page.locator('#settings-form button[type="submit"]').click();
+      assert.equal((await reopened).status(), 200);
+      const day = new Date(Date.parse(fixture.nextDay + "T12:00:00Z") + 7 * 86400000).toISOString().slice(0, 10);
+      async function windows() {
+        return page.evaluate(async ({day, owner}) => {
+          const s = await (await fetch("/api/state?week=" + day)).json();
+          return s.availability.filter(w => w.owner === owner && w.start.startsWith(day));
+        }, {day, owner: fixture.users.a.id});
+      }
+      await nav(page, "我的日程");
+      async function override(mode, start, end) {
+        await page.getByRole("button", {name:"开放时间",exact:true}).click();
+        await page.locator('#open-day').fill(day);
+        await page.locator('#open-day').dispatchEvent("change");
+        assert.equal(await page.locator('#open-mode').count(), 0);
+        await page.locator('[name="dayClosed"]').setChecked(mode === "closed");
+        if (mode === "custom") {
+          await page.locator('#open-start').fill(start);
+          await page.locator('#open-end').fill(end);
+          await page.screenshot({path:path.join(output,"availability-date.png"),fullPage:true});
+        }
+        await commit(page, "/api/availability", "保存当天设置");
+      }
+      assert.equal((await windows())[0].start.slice(11,16), "01:30");
+      await override("closed");
+      assert.deepEqual(await windows(), []);
+      await override("custom", "14:30", "16:30");
+      assert.equal((await windows())[0].start.slice(11,16), "06:30");
+      assert.equal((await windows())[0].end.slice(11,16), "08:30");
+      await nav(page, "偏好设置");
+      await page.screenshot({path:path.join(output,"availability-desktop.png"),fullPage:true});
+      await page.setViewportSize({width:390,height:844});
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await page.screenshot({path:path.join(output,"availability-mobile.png"),fullPage:true});
+    });
     assert.deepEqual(errors, [], "browser page errors");
   } catch (error) {
     for (let i = 0; i < contexts.length; i++)

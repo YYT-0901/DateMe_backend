@@ -40,6 +40,11 @@ go run ./cmd/dateme
 
 Compose 的数据库用户对开发库有建表权限，可执行首次迁移。使用已有 MySQL 时，先由管理员建 utf8mb4 库及迁移账号，以该账号的 MYSQL_* 环境运行 `go run ./cmd/dateme -migrate`；随后切回仅有业务表 CRUD 权限的运行账号。参见 [迁移说明](migrations/README.md)。本机 dateme 库已经迁移，运行账号没有建表权限，无需再次迁移。
 
+本分支增加迁移`0002_availability_rules.sql`。首次运行新版本前，使用迁移账号执行
+`go run ./cmd/dateme -migrate`。迁移保留既有用户、活动和按日期开放区间。
+新注册用户默认每天09:00–21:00开放。在偏好中勾选“不开放预约时间”可暂停默认开放，
+两个时间框仍可编辑并保存。首页直接设置某一天的时间，优先于默认值，也支持当天关闭。
+
 不使用 Docker 时可安装 [官方 Mailpit](https://mailpit.axllent.org/docs/install/)，本机运行示例：
 
 ```powershell

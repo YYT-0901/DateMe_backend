@@ -1401,6 +1401,69 @@ button svg {
   grid-template-columns: 1fr 1fr;
   gap: 14px;
 }
+.availability-settings {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f8faf5;
+}
+.availability-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.availability-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: #eaf0df;
+  color: var(--green);
+}
+.availability-heading h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.availability-heading p,
+.availability-hint {
+  margin: 0;
+  color: #849177;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.availability-hours {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+}
+.availability-hours .field {
+  margin-bottom: 0;
+}
+.availability-hours .availability-time {
+  height: 46px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 1px;
+}
+.availability-separator {
+  align-self: start;
+  padding-top: 36px;
+  color: #a1ae96;
+  text-align: center;
+}
+.availability-format {
+  grid-column: 1 / -1;
+  margin-top: 10px;
+}
+.availability-closed {
+  padding-top: 16px;
+  margin-top: 16px !important;
+  border-top: 1px solid var(--line);
+}
 .checkbox-row,
 .radio-row {
   display: flex;

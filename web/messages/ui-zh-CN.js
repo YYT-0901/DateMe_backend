@@ -637,7 +637,8 @@ window.createDateMeUI = function () {
   }
   function settingsPage() {
     const prefs = state.preferences[state.viewer] || { visibility: "private" };
-    const general = `<h2>让日程适应你的生活</h2><p>在自己的时区里看见同一个约定。</p><form id="settings-form" data-form="settings"><div class="field"><label for="timezone">所在地区与时区</label><select name="timezone" id="timezone">${ZONES.map(
+    const defaults = prefs.defaultAvailability || { enabled: false, start: "09:00", end: "21:00" };
+    const general = `<h2>让日程适应你的生活</h2><p>在自己的时区里看见同一个约定。</p><form id="settings-form" data-form="settings"><section class="availability-settings" aria-labelledby="default-hours-title"><div class="availability-heading"><span class="availability-icon">${icon("clock")}</span><div><h3 id="default-hours-title">默认预约时间</h3><p>每天按照以下时间开放预约</p></div></div><div class="availability-hours">${hoursFields("default", defaults.start, defaults.end)}</div><label class="checkbox-row availability-closed"><input type="checkbox" name="defaultClosed" ${!defaults.enabled ? "checked" : ""}>不开放预约时间</label><p class="availability-hint">勾选后暂停默认开放，仍可编辑并保存时间。主页设置的当天时间优先。</p></section><div class="divider"></div><div class="field"><label for="timezone">所在地区与时区</label><select name="timezone" id="timezone">${ZONES.map(
       function (z) {
         return `<option value="${z.id}" ${zone() === z.id ? "selected" : ""}>${h(z.label)} · ${h(z.id)}</option>`;
       },
@@ -902,13 +903,33 @@ window.createDateMeUI = function () {
     updateRangePreview(dialog.querySelector("form"));
   }
   function openAvailability() {
+    const day = M.addDays(today(), 1);
     showDialog(
       "哪些时间，愿意留给朋友？",
-      "一次开放一个日期，让朋友更容易找到你。",
-      `<form id="availability-form" data-form="availability"><div class="field"><label for="open-day">日期</label><input id="open-day" type="date" name="day" value="${M.addDays(today(), 1)}" required></div><div class="field-row"><div class="field"><label for="open-start">开放开始</label><input id="open-start" type="time" name="start" value="09:00" required></div><div class="field"><label for="open-end">开放结束</label><input id="open-end" type="time" name="end" value="21:00" required></div></div><div class="notice green">你可以在任意未来日期新增开放时间。已有活动会从中扣除，开放时间不会覆盖忙碌。</div><div data-form-error></div></form>`,
+      "这里只修改所选日期，优先于偏好设置中的默认时间。",
+      `<form id="availability-form" data-form="availability"><div class="field"><label for="open-day">日期 · ${h(zoneLabel())}时区</label><input id="open-day" type="date" name="day" value="${day}" required></div><div class="availability-hours">${hoursFields("open", "09:00", "21:00")}</div><label class="checkbox-row availability-closed"><input type="checkbox" name="dayClosed">当天不开放预约时间</label><p class="form-hint">保存后替换当天的开放时间，已有活动仍然占用时间。</p><div data-form-error></div></form>`,
       button("取消", "close") +
-        '<button type="submit" form="availability-form" class="button primary">开放这段时间</button>',
+        '<button type="submit" form="availability-form" class="button primary">保存当天设置</button>',
     );
+    loadDateAvailability(dialog.querySelector("form"));
+  }
+  function hoursFields(prefix, start, end) {
+    return `<div class="field">
+      <label for="${prefix}-start">开放开始</label>
+      <input id="${prefix}-start" class="availability-time" type="text" name="${prefix === "default" ? "defaultStart" : "start"}" value="${h(start)}" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="09:00" maxlength="5" aria-describedby="${prefix}-time-hint" required>
+    </div><span class="availability-separator" aria-hidden="true">—</span><div class="field">
+      <label for="${prefix}-end">开放结束</label>
+      <input id="${prefix}-end" class="availability-time" type="text" name="${prefix === "default" ? "defaultEnd" : "end"}" value="${h(end)}" pattern="([01][0-9]|2[0-3]):[0-5][0-9]|24:00" placeholder="21:00" maxlength="5" aria-describedby="${prefix}-time-hint" required>
+    </div><p class="availability-hint availability-format" id="${prefix}-time-hint">24 小时制，例如 09:00–21:00；结束时间可填 24:00。</p>`;
+  }
+  function loadDateAvailability(form) {
+    if (!form) return;
+    const prefs = state.preferences[state.viewer] || {};
+    const rule = (prefs.dateOverrides || []).find((r) => r.day === form.elements.day.value);
+    form.elements.dayClosed.checked = rule ? rule.mode === "closed" : prefs.defaultAvailability?.enabled === false;
+    const hours = rule && rule.mode === "custom" ? rule : prefs.defaultAvailability;
+    form.elements.start.value = hours ? hours.start : "09:00";
+    form.elements.end.value = hours ? hours.end : "21:00";
   }
   function openInvite() {
     showDialog(
@@ -1274,14 +1295,11 @@ window.createDateMeUI = function () {
         }
         case "availability": {
           const day = String(data.get("day"));
-          const start = M.zonedISO(day, String(data.get("start")), zone()),
-            end = M.zonedISO(day, String(data.get("end")), zone());
-          if (Date.parse(end) <= Date.parse(start))
-            throw userError("结束时间需要晚于开始时间。");
+          const mode = data.has("dayClosed") ? "closed" : "custom";
           await mutate(
             "/api/availability",
-            { start, end },
-            "开放区间已保存，朋友可以预约其中的空闲时间。",
+            { day, mode, start: mode === "custom" ? String(data.get("start")) : "", end: mode === "custom" ? String(data.get("end")) : "" },
+            "当天开放设置已保存。",
           );
           break;
         }
@@ -1303,6 +1321,7 @@ window.createDateMeUI = function () {
             {
               timezone: String(data.get("timezone")),
               visibility: String(data.get("visibility")),
+              defaultAvailability: { enabled: !data.has("defaultClosed"), start: String(data.get("defaultStart")), end: String(data.get("defaultEnd")) },
             },
             "偏好已保存，已有活动权限保持不变。",
           );
@@ -1627,6 +1646,7 @@ window.createDateMeUI = function () {
   document.addEventListener("click", handleAction);
   document.addEventListener("submit", handleSubmit);
   document.addEventListener("change", function (event) {
+    if (event.target.id === "open-day") loadDateAvailability(event.target.closest("form"));
     if (event.target.id === "booking-filter") {
       ui.bookingFilter = event.target.value;
       render();

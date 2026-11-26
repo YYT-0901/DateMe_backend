@@ -13,6 +13,9 @@ import (
 //go:embed 0001_initial.sql
 var initial string
 
+//go:embed 0002_availability_rules.sql
+var availabilityRules string
+
 type SchemaMigration struct {
 	Version   uint `gorm:"primaryKey"`
 	AppliedAt time.Time
@@ -22,6 +25,9 @@ type SchemaMigration struct {
 // statements are therefore restartable, rather than falsely wrapped as atomic DDL.
 func Apply(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).Connection(func(conn *gorm.DB) error {
+		// Connection supplies a reusable statement. Clone each independent query
+		// so one version's WHERE clause cannot leak into the next version check.
+		conn = conn.Session(&gorm.Session{NewDB: true})
 		var locked int
 		if err := conn.Raw("SELECT GET_LOCK('dateme_schema_migration', 15)").Scan(&locked).Error; err != nil {
 			return err
@@ -33,27 +39,33 @@ func Apply(ctx context.Context, db *gorm.DB) error {
 		if err := conn.Exec("CREATE TABLE IF NOT EXISTS schema_migrations (version INT UNSIGNED PRIMARY KEY, applied_at DATETIME(6) NOT NULL) ENGINE=InnoDB").Error; err != nil {
 			return err
 		}
-		var count int64
-		if err := conn.Model(&SchemaMigration{}).Where(&SchemaMigration{Version: 1}).Count(&count).Error; err != nil {
-			return err
-		}
-		if count > 0 {
-			return nil
-		}
-		for _, statement := range strings.Split(initial, ";") {
-			if strings.TrimSpace(statement) == "" {
+		for i, script := range []string{initial, availabilityRules} {
+			version := uint(i + 1)
+			var count int64
+			if err := conn.Model(&SchemaMigration{}).Where(&SchemaMigration{Version: version}).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
 				continue
 			}
-			if err := conn.Exec(statement).Error; err != nil {
+			for _, statement := range strings.Split(script, ";") {
+				if strings.TrimSpace(statement) == "" {
+					continue
+				}
+				if err := conn.Exec(statement).Error; err != nil {
+					return err
+				}
+			}
+			if err := conn.Create(&SchemaMigration{Version: version, AppliedAt: time.Now().UTC()}).Error; err != nil {
 				return err
 			}
 		}
-		return conn.Create(&SchemaMigration{Version: 1, AppliedAt: time.Now().UTC()}).Error
+		return nil
 	})
 }
 func Check(ctx context.Context, db *gorm.DB) error {
 	var row SchemaMigration
-	if err := db.WithContext(ctx).Where(&SchemaMigration{Version: 1}).Take(&row).Error; err != nil {
+	if err := db.WithContext(ctx).Where(&SchemaMigration{Version: 2}).Take(&row).Error; err != nil {
 		return errors.New("database schema missing; run the explicit migrate command using a migration account")
 	}
 	return nil

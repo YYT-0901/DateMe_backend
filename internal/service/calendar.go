@@ -24,8 +24,12 @@ func (s *Service) available(tx *gorm.DB, owner, requester string, a, b time.Time
 	if err := requireFriend(tx, owner, requester); err != nil {
 		return err
 	}
-	var windows []Availability
-	if err := tx.Where(&Availability{OwnerID: owner}).Where("starts_at < ? AND ends_at > ?", b, a).Order("starts_at").Find(&windows).Error; err != nil {
+	var u User
+	if err := tx.Where(&User{ID: owner}).Take(&u).Error; err != nil {
+		return err
+	}
+	windows, err := loadWindows(tx, u, a, b)
+	if err != nil {
 		return err
 	}
 	cursor := a

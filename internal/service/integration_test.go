@@ -89,6 +89,7 @@ func newFixture(t *testing.T, db *gorm.DB, c config.Config, catalog map[string]s
 				tx.Where("from_id IN ? OR to_id IN ?", ids, ids).Delete(&Invitation{}),
 				tx.Where("user_a IN ? OR user_b IN ?", ids, ids).Delete(&Friendship{}),
 				tx.Where("owner_id IN ?", ids).Delete(&Availability{}),
+				tx.Where("owner_id IN ?", ids).Delete(&AvailabilityRule{}),
 				tx.Where("user_id IN ?", ids).Delete(&Session{}),
 				tx.Where("to_email IN ?", emails).Delete(&MailTask{}),
 				tx.Where("email IN ?", emails).Delete(&Verification{}),
@@ -144,9 +145,68 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 	must(t, err)
 	defer pool.Close()
 	must(t, migrations.Apply(context.Background(), db))
+	must(t, migrations.Apply(context.Background(), db))
 	catalog, err := web.Catalog()
 	must(t, err)
 	ctx := context.Background()
+
+	t.Run("daily defaults date replacement closure and booking revalidation", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		owner := f.u[1].ID
+		must(t, db.Where("owner_id = ?", owner).Delete(&Availability{}).Error)
+		cmd := f.command(1, "09:30")
+		wantCode(t, f.s.createBooking(ctx, f.u[0].ID, cmd), "not_available")
+		must(t, f.s.Execute(ctx, owner, "preferences", Command{Timezone: "Asia/Shanghai", Visibility: "private", DefaultAvailability: &HoursPreference{Enabled: true, Start: "09:00", End: "21:00"}}))
+		must(t, f.s.createBooking(ctx, f.u[0].ID, cmd))
+		must(t, f.s.Execute(ctx, owner, "preferences", Command{Timezone: "Asia/Shanghai", Visibility: "private", DefaultAvailability: &HoursPreference{Enabled: false, Start: "09:30", End: "21:30"}}))
+		closedState, err := f.s.State(ctx, Session{UserID: owner}, "2030-06-03")
+		must(t, err)
+		closedHours := closedState["preferences"].(map[string]any)[owner].(map[string]any)["defaultAvailability"].(HoursPreference)
+		if closedHours.Enabled || closedHours.Start != "09:30" || closedHours.End != "21:30" {
+			t.Fatalf("closed preference lost editable hours: %+v", closedHours)
+		}
+		wantCode(t, f.s.createBooking(ctx, f.u[2].ID, f.command(1, "14:30")), "not_available")
+		must(t, f.s.Execute(ctx, owner, "availability", Command{Day: "2030-06-03", Mode: "custom", Start: "14:00", End: "16:00"}))
+		must(t, f.s.createBooking(ctx, f.u[2].ID, f.command(1, "14:30")))
+		must(t, f.s.Execute(ctx, owner, "preferences", Command{Timezone: "Asia/Shanghai", Visibility: "private", DefaultAvailability: &HoursPreference{Enabled: true, Start: "09:00", End: "21:00"}}))
+		var booking Booking
+		must(t, db.Where("client_key = ?", cmd.ClientKey).Take(&booking).Error)
+		must(t, f.s.Execute(ctx, owner, "availability", Command{Day: "2030-06-03", Mode: "custom", Start: "14:00", End: "16:00"}))
+		wantCode(t, f.s.replyBooking(ctx, owner, Command{ID: booking.ID, Accept: true}), "not_available")
+		must(t, f.s.Execute(ctx, owner, "availability", Command{Day: "2030-06-03", Mode: "closed"}))
+		wantCode(t, f.s.createBooking(ctx, f.u[0].ID, f.command(1, "14:30")), "not_available")
+		must(t, f.s.Execute(ctx, owner, "availability", Command{Day: "2030-06-03", Mode: "inherit"}))
+		must(t, f.s.replyBooking(ctx, owner, Command{ID: booking.ID, Accept: true}))
+		must(t, f.s.Execute(ctx, owner, "availability", Command{Day: "2030-06-03", Mode: "closed"}))
+		if f.reload(booking).Status != Confirmed {
+			t.Fatal("closure changed existing booking")
+		}
+		state, err := f.s.State(ctx, Session{UserID: owner}, "2030-06-03")
+		must(t, err)
+		for _, v := range state["availability"].([]any) {
+			w := v.(map[string]any)
+			if w["owner"] == owner && strings.HasPrefix(w["start"].(string), "2030-06-03") {
+				t.Fatal("closed day still open in state")
+			}
+		}
+		// Restoring a date must remove its old interval without losing adjacent dates.
+		start, err := time.Parse(time.RFC3339, "2030-06-02T09:00:00+08:00")
+		must(t, err)
+		end, err := time.Parse(time.RFC3339, "2030-06-05T21:00:00+08:00")
+		must(t, err)
+		must(t, db.Create(&Availability{ID: id(), OwnerID: owner, StartsAt: start.UTC(), EndsAt: end.UTC()}).Error)
+		must(t, f.s.Execute(ctx, owner, "availability", Command{Day: "2030-06-03", Mode: "inherit"}))
+		var retained []Availability
+		must(t, db.Where("owner_id = ?", owner).Order("starts_at").Find(&retained).Error)
+		if len(retained) != 2 || !retained[0].StartsAt.Equal(start) || !retained[1].EndsAt.Equal(end) {
+			t.Fatal("date replacement damaged neighboring legacy hours")
+		}
+		windows, err := loadWindows(db, f.u[1], booking.StartsAt, booking.EndsAt)
+		must(t, err)
+		if len(windows) != 1 || windows[0].StartsAt.In(start.Location()).Hour() != 9 {
+			t.Fatal("legacy date did not return to daily default")
+		}
+	})
 
 	t.Run("cross-role concurrent confirmations serialize both calendars", func(t *testing.T) {
 		f := newFixture(t, db, c, catalog)

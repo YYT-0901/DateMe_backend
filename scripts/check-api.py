@@ -75,6 +75,8 @@ def run():
         code = mail_code(email)
         client.request('/api/auth/register', {'email': email, 'name': name, 'password': PASSWORD, 'challenge': challenge['challenge'], 'code': code})
         state = client.state(week)
+        defaults = state['preferences'][state['viewer']]['defaultAvailability']
+        assert defaults == {'enabled': True, 'start': '09:00', 'end': '21:00'}, defaults
         assert len(state['people']) == 1 and state['bookings'] == [] and state['calendars'][state['viewer']] == []
         users[key] = {'client': client, 'id': state['viewer'], 'email': email, 'challenge': challenge['challenge'], 'code': code}
     ok('SMTP-backed registration creates isolated verified accounts; no fixture users leak')

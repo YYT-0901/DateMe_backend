@@ -106,13 +106,24 @@ func (s *Service) State(ctx context.Context, session Session, week string) (map[
 			}
 		}
 		result["calendars"] = calendars
-		var windows []Availability
-		if err := tx.Where("owner_id IN ? AND starts_at < ? AND ends_at > ?", calendarIDs, end.UTC(), start.UTC()).Find(&windows).Error; err != nil {
-			return err
-		}
 		availability := []any{}
-		for _, w := range windows {
-			availability = append(availability, map[string]any{"id": w.ID, "owner": w.OwnerID, "start": instant(w.StartsAt), "end": instant(w.EndsAt)})
+		for _, u := range people {
+			allowed := u.ID == current.ID
+			for _, friend := range friendIDs {
+				if u.ID == friend {
+					allowed = true
+				}
+			}
+			if !allowed {
+				continue
+			}
+			windows, err := loadWindows(tx, u, start.UTC(), end.UTC())
+			if err != nil {
+				return err
+			}
+			for _, w := range windows {
+				availability = append(availability, map[string]any{"id": w.ID, "owner": w.OwnerID, "start": instant(w.StartsAt), "end": instant(w.EndsAt)})
+			}
 		}
 		result["availability"] = availability
 		bookingDTO := []any{}
@@ -144,7 +155,27 @@ func (s *Service) State(ctx context.Context, session Session, week string) (map[
 		if current.DefaultPublicName {
 			visibility = "public-name"
 		}
-		result["preferences"] = map[string]any{current.ID: map[string]any{"visibility": visibility}}
+		var rules []AvailabilityRule
+		if err := tx.Where("owner_id = ?", current.ID).Find(&rules).Error; err != nil {
+			return err
+		}
+		defaults := HoursPreference{Start: "09:00", End: "21:00"}
+		overrides := []any{}
+		for _, r := range rules {
+			if r.Day == "" {
+				defaults.Enabled = !r.Closed
+				if r.EndMinute > r.StartMinute {
+					defaults.Start, defaults.End = clockMinute(r.StartMinute), clockMinute(r.EndMinute)
+				}
+				continue
+			}
+			mode := "custom"
+			if r.Closed {
+				mode = "closed"
+			}
+			overrides = append(overrides, map[string]any{"day": r.Day, "mode": mode, "start": clockMinute(r.StartMinute), "end": clockMinute(r.EndMinute)})
+		}
+		result["preferences"] = map[string]any{current.ID: map[string]any{"visibility": visibility, "defaultAvailability": defaults, "dateOverrides": overrides}}
 		var notices []Notice
 		if err := tx.Where(&Notice{ToID: current.ID}).Order("created_at DESC, id").Limit(200).Find(&notices).Error; err != nil {
 			return err

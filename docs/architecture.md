@@ -11,7 +11,7 @@
 | internal/service/models.go | 统一 Status、14 类业务模型 |
 | auth.go | 注册、密码/OTP登录、持久会话、限流 |
 | friends.go | 既有账号邮箱邀请、受邀者确认、规范用户对好友 |
-| calendar.go | 开放范围、两类活动、重叠校验、逐活动授权 |
+| calendar.go / availability.go | Activities, grants, occupancy; shared availability resolver, daily defaults and date overrides |
 | booking.go | 提交/确认/拒绝/撤回、冲突失效、改期/取消提案和批准版本 |
 | state.go | 只读一致快照、忙闲安全投影、参与者预约详情 |
 | notification.go | 双方 Notice、SMTP outbox、租约/失败恢复/本人重试、到时过期 |
@@ -19,6 +19,17 @@
 | migrations/ | 显式SQL、版本检查/执行器，无AutoMigrate |
 
 表：users、sessions、verifications、auth_buckets、friendships、invitations、availabilities、bookings、activities、activity_grants、booking_versions、proposals、mail_tasks、notices；版本记录 schema_migrations。DDL 的外键、唯一约束和索引见 `0001_initial.sql`。
+
+Migration 0002 adds `availability_rules` (owner/date primary key). Empty date
+stores daily defaults; explicit dates support custom hours or closure. Effective
+windows are calculated on demand in the owner's current timezone, using date
+rules, legacy dated intervals, then daily defaults in that order. Calendar state
+and booking validation share this resolver. Preferences and date writes lock the
+same owner row used by booking transactions. No future rows are generated.
+
+2026-11-27交互调整：注册事务为新账号写入09:00–21:00默认开放规则；偏好中关闭默认开放
+仍保存起止分钟，状态接口返回原值供继续编辑。首页不展示开放方式选择，直接提交当天自定义
+区间或关闭状态，优先级不变。无需新增迁移；已有用户明确配置不批量覆盖。
 
 ## 核心不变量
 
@@ -42,7 +53,7 @@
 | GET /api/bookings/{id} | 仅参与者的正式预约/版本详情 |
 | POST /api/friends/invite、/api/friends/reply | 邀请与受邀者确认/拒绝 |
 | POST /api/activities、/api/activities/visibility | 创建自建活动、主人修改逐活动权限/公开名 |
-| POST /api/availability、/api/preferences | 添加按日期开放、地区及新活动默认可见性 |
+| POST /api/availability、/api/preferences | Date override (`day`, `mode`: inherit/custom/closed, local `start`/`end`); timezone, visibility and optional `defaultAvailability` (enabled/start/end) |
 | POST /api/bookings、/api/bookings/reply、/api/bookings/withdraw | 创建请求、主人处理、预约人撤回 |
 | POST /api/proposals、/api/proposals/reply | 发起与另一方审批改期/取消 |
 | POST /api/notifications/read、/api/notifications/retry | 本人已读/本人失败邮件重试 |

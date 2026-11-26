@@ -202,6 +202,9 @@ func (s *Service) Register(ctx context.Context, c Command, ip string) (string, e
 		if err := tx.Create(&u).Error; err != nil {
 			return err
 		}
+		if err := saveRule(tx, AvailabilityRule{OwnerID: u.ID, StartMinute: 9 * 60, EndMinute: 21 * 60}); err != nil {
+			return err
+		}
 		var err error
 		token, err = s.newSession(tx, u.ID)
 		return err

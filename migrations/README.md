@@ -1,6 +1,11 @@
 # 显式数据库迁移
 
-已有 `0001_initial.sql` 与 `migrate.go`。不运行 AutoMigrate，普通启动检查 schema_migrations 的版本1，缺失就退出。
+Migrations: `0001_initial.sql`, `0002_availability_rules.sql`, and `migrate.go`.
+Normal startup requires schema version 2 and never runs AutoMigrate. Migration
+0002 adds `availability_rules`; existing users and dated intervals are preserved.
+An empty `day` identifies the daily default, while `YYYY-MM-DD` identifies an
+owner-local date override. Apply explicitly with the migration account before
+starting the updated application.
 
 1. 管理员创建 utf8mb4/InnoDB 数据库和迁移账号。迁移账号需要建表、索引/外键等 DDL 和记录版本的 CRUD；运行账号只需业务表 SELECT/INSERT/UPDATE/DELETE。
 2. 用迁移账号的 MYSQL_* OS环境执行 `go run ./cmd/dateme -migrate`（或 `scripts/dev.ps1 migrate`），执行完退出，不启动HTTP。

@@ -32,30 +32,33 @@ func missing() error           { return &Error{"not_found", 404} }
 func stateChanged() error      { return &Error{"state_changed", 409} }
 
 type Command struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Email       string   `json:"email"`
-	Password    string   `json:"password"`
-	Purpose     string   `json:"purpose"`
-	Challenge   string   `json:"challenge"`
-	Code        string   `json:"code"`
-	Owner       string   `json:"owner"`
-	Booking     string   `json:"booking"`
-	Kind        string   `json:"kind"`
-	Accept      bool     `json:"accept"`
-	Start       string   `json:"start"`
-	End         string   `json:"end"`
-	Title       string   `json:"title"`
-	Place       string   `json:"place"`
-	Notes       string   `json:"notes"`
-	PublicName  string   `json:"publicName"`
-	PublishName bool     `json:"publishName"`
-	DetailUsers []string `json:"detailUsers"`
-	Reason      string   `json:"reason"`
-	Timezone    string   `json:"timezone"`
-	Visibility  string   `json:"visibility"`
-	ClientKey   string   `json:"clientKey"`
-	All         bool     `json:"all"`
+	ID                  string           `json:"id"`
+	Name                string           `json:"name"`
+	Email               string           `json:"email"`
+	Password            string           `json:"password"`
+	Purpose             string           `json:"purpose"`
+	Challenge           string           `json:"challenge"`
+	Code                string           `json:"code"`
+	Owner               string           `json:"owner"`
+	Booking             string           `json:"booking"`
+	Kind                string           `json:"kind"`
+	Accept              bool             `json:"accept"`
+	Start               string           `json:"start"`
+	End                 string           `json:"end"`
+	Title               string           `json:"title"`
+	Place               string           `json:"place"`
+	Notes               string           `json:"notes"`
+	PublicName          string           `json:"publicName"`
+	PublishName         bool             `json:"publishName"`
+	DetailUsers         []string         `json:"detailUsers"`
+	Reason              string           `json:"reason"`
+	Timezone            string           `json:"timezone"`
+	Visibility          string           `json:"visibility"`
+	ClientKey           string           `json:"clientKey"`
+	All                 bool             `json:"all"`
+	Day                 string           `json:"day"`
+	Mode                string           `json:"mode"`
+	DefaultAvailability *HoursPreference `json:"defaultAvailability"`
 }
 
 type Service struct {
@@ -218,6 +221,9 @@ func (s *Service) Execute(ctx context.Context, user, action string, c Command) e
 	case "activities/visibility":
 		return s.visibility(ctx, user, c)
 	case "availability":
+		if c.Mode != "" {
+			return s.setDateAvailability(ctx, user, c)
+		}
 		return s.addAvailability(ctx, user, c)
 	case "bookings":
 		return s.createBooking(ctx, user, c)
@@ -236,7 +242,7 @@ func (s *Service) Execute(ctx context.Context, user, action string, c Command) e
 		if c.Visibility != "private" && c.Visibility != "public-name" {
 			return bad("invalid_visibility")
 		}
-		return s.DB.WithContext(ctx).Model(&User{ID: user}).Select("timezone", "default_public_name").Updates(&User{Timezone: c.Timezone, DefaultPublicName: c.Visibility == "public-name"}).Error
+		return s.savePreferences(ctx, user, c)
 	case "notifications/read":
 		q := s.DB.WithContext(ctx).Model(&Notice{}).Where(&Notice{ToID: user})
 		if !c.All {
