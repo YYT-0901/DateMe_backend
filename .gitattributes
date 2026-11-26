@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.zip binary
+*.exe binary
+# Preserve exact bytes for source provenance and the original template snapshot.
+docs/requirements/source/** -text
+docs/history/template/** -text

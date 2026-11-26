@@ -1,25 +1,16 @@
-# 项目知识索引
+# DateMe 项目知识索引
 
-当前状态：模板。以下文件是填写大纲，尚不代表真实项目能力。
+状态：已按用户确认的HTML原型实现可运行的本地真实应用。需求v0.4，正式业务位于internal/service/、internal/httpserver/api.go、web/，MySQL显式迁移。实际验证与未验证项见 `.tasks/implementation.md`，不再把业务写成“待开始”。
 
-每次开始任务先读取本文件，再按需深入。初始化任务优先读取原始需求和已确定决策，之后用实际实现补全知识。
+| 文件 | 读取时机 |
+| --- | --- |
+| 01-project-overview.md | 目标、范围、已实现与限制 |
+| 02-architecture.md | 分层、事务、API、权限 |
+| 03-directory-structure.md | 真实文件职责 |
+| 04-development-guide.md | 安装、运行、验证 |
+| 05-core-business.md | 业务不变量与待明确事项 |
+| 06-config-and-datasource.md | 环境、数据库和密钥 |
+| 07-external-integrations.md | SMTP/工具/部署的真实连接状态 |
+| 08-dev-conventions.md | 规则与技能 |
 
-| 文件 | 内容 | 何时读取 |
-| --- | --- | --- |
-| [01-project-overview.md](01-project-overview.md) | 目标、范围、技术栈与状态 | 首次接手或理解项目边界 |
-| [02-architecture.md](02-architecture.md) | 系统组成、依赖方向和关键链路 | 设计与跨模块修改 |
-| [03-directory-structure.md](03-directory-structure.md) | 目录职责、入口与文件定位 | 找代码或新增模块 |
-| [04-development-guide.md](04-development-guide.md) | 环境、启动、检查与构建 | 本地开发与验证 |
-| [05-core-business.md](05-core-business.md) | 业务流程、状态、权限与不变量 | 业务实现和排错 |
-| [06-config-and-datasource.md](06-config-and-datasource.md) | 配置、环境和数据源 | 配置与数据变更 |
-| [07-external-integrations.md](07-external-integrations.md) | 外部系统与工具入口 | 集成开发和故障定位 |
-| [08-dev-conventions.md](08-dev-conventions.md) | 规范索引与已知约束 | 日常开发与交接 |
-
-## 维护规则
-
-- 文档区分：已验证事实、已确定但未实现的设计、待解决问题。
-- 关键事实附真实代码/配置路径、需求编号或决策来源；运行结果附验证记录。
-- 找不到依据时写 `[待补充]`，无此能力时写“不适用：原因”。
-- 重要变更后检查相关条目和索引，更新事实，移除过时内容。
-- 过程与临时进度留在 `.tasks/`，设计取舍留在 `docs/decisions/`；索引不堆积会话日志。
-- 专题足够复杂时再新增文件，并在此登记，不预先制造业务专题。
+长期事实附代码或需求依据；重要变更后更新相关知识，过程放.tasks/、取舍放docs/decisions/。历史原型在prototypes/，不作为正式后端，不再读取模板或重复初始化。

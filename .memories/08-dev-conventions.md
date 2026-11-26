@@ -1,26 +1,9 @@
-# 08 开发约定索引
+# 开发约定
 
-状态：模板。规范正文以 `AGENTS.md` 和 `.agents/rules/` 为准，此处登记入口和项目差异。
+总入口AGENTS.md，按范围显式读.agents/rules/engineering.md、go.md、verification.md。业务改动触发.agents/skills/dateme-booking-change/SKILL.md；MCP未连接，客户端自动发现未验证。
 
-## 规范来源
+GORM Transaction、参数化、统一Status、context、UTC、固定锁顺序和有界整事务重试；不使用AutoMigrate。隐私字段在服务器投影裁剪，用户内容渲染前转义，文案集中web/messages。ui-zh-CN.js目前包含中文UI渲染和交互控制，不应把客户端状态当作授权依据。
 
-| 范围 | 来源 | 说明 |
-| --- | --- | --- |
-| AI 工作入口 | [AGENTS.md](../AGENTS.md) | 上下文、规则路由和维护责任 |
-| 通用工程变更 | [engineering.md](../.agents/rules/engineering.md) | 最小实现和目录边界 |
-| 验证与交付 | [verification.md](../.agents/rules/verification.md) | 证据与完成标准 |
-| 工具加载方式 | [.agents/README.md](../.agents/README.md) | 客户端适配和连接状态 |
+改重要业务后同步真实MySQL回归与.memories事实；需求来源/验收保留，取舍ADR，证据.tasks。不提交.env/.local/bin，不记录真实邮箱、私密行程、DSN或凭据。
 
-## 项目专属约定
-
-初始化后登记实际采用的命名、格式化、接口/数据约定、提交与分支流程、CI 和环境操作边界，并指向唯一维护位置。尚未决定的约定写为待办，不照搬其他项目的默认授权或流水线参数。
-
-当前专项规范：[待补充]
-
-## 已知限制与经验
-
-| 事实/约束 | 依据 | 适用范围 | 最近核实日期 |
-| --- | --- | --- | --- |
-| [待补充] | [待补充] | [待补充] | [待补充] |
-
-只沉淀可复用且有证据的结论，避免把单次失败推广为全项目规则。
+prototypes/是独立虚拟历史评审材料，保留其AGENTS；正式业务在web/internal，不因原型的localStorage/演示切换而回退真实鉴权。用户原型确认范围见docs/requirements/source/prototype-approval-2026-11-26.md。

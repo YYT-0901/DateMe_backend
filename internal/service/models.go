@@ -1,0 +1,152 @@
+package service
+
+import "time"
+
+type Status string
+
+const (
+	Pending   Status = "pending"
+	Confirmed Status = "confirmed"
+	Rejected  Status = "rejected"
+	Withdrawn Status = "withdrawn"
+	Expired   Status = "expired"
+	Cancelled Status = "cancelled"
+	Approved  Status = "approved"
+	Accepted  Status = "accepted"
+)
+
+type User struct {
+	ID                string `gorm:"primaryKey;size:32"`
+	Email             string `gorm:"size:254;uniqueIndex"`
+	Name              string
+	PasswordHash      string
+	Timezone          string
+	DefaultPublicName bool
+	CreatedAt         time.Time
+}
+type Session struct {
+	ID        string `gorm:"primaryKey;size:64"`
+	UserID    string
+	CSRF      string
+	ExpiresAt time.Time
+}
+type Verification struct {
+	ID        string `gorm:"primaryKey;size:64"`
+	Email     string
+	Purpose   string
+	CodeHash  string
+	Attempts  int
+	Consumed  bool
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+type AuthBucket struct {
+	ID          string `gorm:"primaryKey;size:64"`
+	WindowStart time.Time
+	LastAt      time.Time
+	Count       int
+}
+type Friendship struct {
+	UserA     string `gorm:"primaryKey;size:32"`
+	UserB     string `gorm:"primaryKey;size:32"`
+	CreatedAt time.Time
+}
+type Invitation struct {
+	ID        string `gorm:"primaryKey;size:32"`
+	FromID    string
+	ToID      string
+	Status    Status
+	ActiveKey *string
+	CreatedAt time.Time
+}
+type Availability struct {
+	ID       string `gorm:"primaryKey;size:32"`
+	OwnerID  string
+	StartsAt time.Time
+	EndsAt   time.Time
+}
+type Activity struct {
+	ID          string `gorm:"primaryKey;size:32"`
+	BookingID   *string
+	OwnerID     string
+	RequesterID string
+	Title       string
+	Place       string
+	Notes       string
+	PublicName  string
+	PublishName bool
+	StartsAt    time.Time
+	EndsAt      time.Time
+	Revision    uint
+	CreatedAt   time.Time
+}
+type ActivityGrant struct {
+	ActivityID string `gorm:"primaryKey;size:32"`
+	UserID     string `gorm:"primaryKey;size:32"`
+}
+type Booking struct {
+	ID          string `gorm:"primaryKey;size:32"`
+	OwnerID     string
+	RequesterID string
+	Title       string
+	Place       string
+	Notes       string
+	StartsAt    time.Time
+	EndsAt      time.Time
+	Status      Status
+	Reason      string
+	ActiveKey   *string
+	ClientKey   string
+	RequestHash string
+	CreatedAt   time.Time
+}
+type BookingVersion struct {
+	ID         string `gorm:"primaryKey;size:32"`
+	BookingID  string
+	Number     uint
+	PreviousID *string
+	StartsAt   time.Time
+	EndsAt     time.Time
+	Title      string
+	ApprovedBy string
+	CreatedAt  time.Time
+}
+type Proposal struct {
+	ID        string `gorm:"primaryKey;size:32"`
+	BookingID string
+	Kind      string
+	FromID    string
+	ToID      string
+	Status    Status
+	Base      uint
+	StartsAt  *time.Time
+	EndsAt    *time.Time
+	Reason    string
+	ActiveKey *string
+	CreatedAt time.Time
+}
+type Notice struct {
+	ID        string `gorm:"primaryKey;size:32"`
+	ToID      string
+	BookingID string
+	Title     string
+	Body      string
+	ReadAt    *time.Time
+	MailID    string
+	CreatedAt time.Time
+}
+type MailTask struct {
+	ID             string `gorm:"primaryKey;size:32"`
+	ToEmail        string
+	Subject        string
+	Body           string
+	Kind           string
+	RefID          string
+	ExpectedStatus Status
+	State          string
+	Attempts       int
+	NextAt         time.Time
+	LeaseUntil     *time.Time
+	LastError      string
+	CreatedAt      time.Time
+}

@@ -1,41 +1,31 @@
-# 0001：技术栈与代码组织
+# ADR-0001：Go 服务端渲染单体
 
-状态：待选型。日期、决定者/授权来源：[待补充]。
+状态：已确定并落地。核实日期：2026-11-26。用户指定 Go/GORM/MySQL，其他工程技术自主决定；本次只初始化。
 
-## 决策输入
+## 依据与选择
 
-- 对应需求编号与关键约束：[待补充]
-- 用户指定的不可变条件：[待补充]
-- 尚未解决的问题：[待补充]
+REQ-003～005/016 要求手机与电脑网页，整体是熟人预约闭环，无离线应用、复杂拖拽和独立客户端约束。选择标准 HTTP、HTML 模板、响应式 CSS，以一个构建工具/进程/数据库开始。相比 React/Vue SPA，省去 Node 和跨域会话管理；复杂交互以后按需求增量加 JS，若需要离线/复杂日历组件再决策。
 
-## 候选与取舍
+| 组件 | 固定版本 | 用途与兼容性 |
+| --- | --- | --- |
+| Go | 1.26.11，go.mod | 受支持的 1.26 补丁；net/http、html/template、embed、slog、testing；工具链已实际运行 |
+| MySQL | 8.4 LTS，本机 8.4.13.1 | InnoDB 事务/行锁支撑未来预约与通知；主版本显示 8.4.13，日志另报 update 8.4.13.1 |
+| GORM | v1.31.2 | 用户约束，模型/context/Transaction；声明 Go 1.18+ |
+| GORM MySQL driver | v1.6.0 | 官方 dialect，Go 1.18+；与选定版本实际连接验证 |
+| go-sql-driver/mysql | v1.10.2 | 显式 DSN、UTC、超时/TLS，直接使用 NewConfig，故为直接依赖 |
+| godotenv | v1.5.1 | 入口加载 .env，OS 变量优先，避免自写解析器 |
+| Docker Compose | 可选 | mysql:8.4.13；本机没有 Docker，容器路径未执行 |
 
-按项目需要比较候选，不强行凑数量。已指定技术则记录适用性和约束，不重新选型。
+依赖由 go.mod/go.sum 固定。GORM 自身测试的 SQLite 依赖可能出现在校验文件；DateMe 无 SQLite 连接或回退路径。
 
-| 候选 | 满足的需求 | 复杂度与维护成本 | 局限 | 结论 |
-| --- | --- | --- | --- | --- |
-| [待补充] | [待补充] | [待补充] | [待补充] | [待补充] |
+当前不采用独立 SPA、Redis、JWT 库、微服务、消息中间件、通用仓库层或迁移执行器。MySQL outbox 可支持首版可靠通知设计；模型/执行器后续按需实现。邮件商和部署平台尚未选择。
 
-## 最终选择
+## 官方资料
 
-| 能力（不需要可标不适用） | 组件及明确版本 | 用途/需求编号 | 官方来源及核实日期 |
-| --- | --- | --- | --- |
-| 语言与运行环境 | [待补充] | [待补充] | [待补充] |
-| 应用框架与构建工具 | [待补充] | [待补充] | [待补充] |
-| 依赖管理与版本锁定 | [待补充] | [待补充] | [待补充] |
-| 数据存储与迁移 | [待补充] | [待补充] | [待补充] |
-| 检查、测试与 CI | [待补充] | [待补充] | [待补充] |
-| 交付与部署 | [待补充] | [待补充] | [待补充] |
+- [Go 发布/支持政策](https://go.dev/doc/devel/release)、[工具链](https://go.dev/doc/toolchain)：本机原始 1.23.6 不作为项目支持基线，实际使用 1.26.11。
+- [net/http](https://pkg.go.dev/net/http)、[html/template](https://pkg.go.dev/html/template)：HTTP 和上下文转义。
+- [MySQL LTS](https://dev.mysql.com/doc/refman/8.4/en/mysql-releases.html)、[发布记录](https://dev.mysql.com/doc/relnotes/mysql/8.4/en/)、[Windows 下载](https://dev.mysql.com/downloads/mysql/8.4.html)。
+- [GORM 发布](https://github.com/go-gorm/gorm/releases/tag/v1.31.2)、[连接文档](https://gorm.io/docs/connecting_to_the_database.html)、[MySQL dialect](https://github.com/go-gorm/mysql/tree/v1.6.0)。
+- [MySQL Go driver](https://github.com/go-sql-driver/mysql/tree/v1.10.2)、[godotenv](https://github.com/joho/godotenv/tree/v1.5.1)。版本另以 go list -m 与 go mod tidy 解析。
 
-## 代码组织
-
-- 单项目或多项目、目录职责及依赖方向：[待补充]
-- 框架惯例来源与必要偏离的原因：[待补充]
-- 哪些需求变化会触发重新评估：[待补充]
-
-## 验证与后果
-
-- 版本兼容性与最小运行验证证据：[未验证]
-- 接受的代价、已知限制与后续事项：[待补充]
-
-后续重大决策沿用“状态 → 输入 → 候选 → 决定 → 验证与后果”的结构另建编号文件；取代旧决定时保留历史并互相链接。
+业务以 docs/requirements/project.md v0.3和用户后续答复为准：两种邮箱登录、双向好友、双方占用与审批版本链已确认，技术栈保持不变；本ADR只负责工程选型，剩余细则见open-questions.md。

@@ -1,9 +1,7 @@
-# 需求来源
+# DateMe 需求入口
 
-在本目录保存原始需求文档；外部文档登记标题、可访问链接、版本或日期及引用章节。不为整理摘要改写原始要求。
+- 当前基线：[project.md](project.md)，保留来源/确认状态/验收映射。
+- 原文：[0.2草案](source/project-v0.2.md)、[U1～U9答复](source/clarifications-2026-11-26.md)、[R1～R3补充](source/clarifications-followup-2026-11-26.md)。v0.4在原型确认后采用后续明确答复，未涉及的建议仍不是确认规则。
+- 业务问题：[open-questions.md](open-questions.md)，确认后更新相关 REQ/决策/测试。
 
-使用 [project.md](project.md) 记录结构化摘要。后续变更标明来源和受影响的验收条件，再更新设计与实现。
-
-| 来源编号 | 文档路径或链接 | 版本/日期 | 有效范围 |
-| --- | --- | --- | --- |
-| SRC-001 | [待补充] | [待补充] | [待补充] |
+本次用户约束优先于原文“尚无指定技术栈”：项目名 DateMe，Go + GORM + MySQL，其余工程选择自主确定；已获用户确认原型并授权实现真实应用，依据见 [原型确认](source/prototype-approval-2026-11-26.md)。

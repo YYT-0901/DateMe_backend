@@ -1,5 +1,11 @@
-# 任务记录
+# DateMe 任务入口
 
-初始化使用 [initialization.md](initialization.md)。后续多步骤任务按 [TEMPLATE.md](TEMPLATE.md) 创建独立文件，命名为稳定编号或简短主题；简单且显而易见的修改无需额外任务文件。
+- [GitHub首次发布](github-publication.md)：用户授权新建私有DateMe仓库，提交排除项、推送与远程验证。
 
-保留需求、范围、关键决定、进度、验证与未完成事项，便于中断后续接。长期知识移入 `.memories/`，架构取舍移入 `docs/decisions/`，避免复制多个版本。
+- [正式应用实现](implementation.md)：按用户确认原型落地，真实接口/浏览器/数据库验证。
+- [HTML评审原型](html-prototype.md)：当前v0.3原型、虚拟场景、验证与调整入口。
+- [下一阶段开发](next-development.md)：按v0.3已确认基线接续正式业务开发。
+- [业务答复同步](requirements-clarification.md)：2026-11-26用户答复、需求变化与本轮验证。
+- [本次初始化证据](initialization.md)：一次性交付记录，不是未来操作流程。
+
+新任务用具名文件记录需求编号、范围、关键决定、步骤/verify、实际验证与剩余项；不重复初始化项目。

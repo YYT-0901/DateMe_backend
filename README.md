@@ -1,144 +1,91 @@
-# Project Structure Template
+# DateMe
 
-面向 AI 开发的新项目起点：用需求文档生成技术选型、工程骨架、协作规范、工具配置和项目知识。
+给熟人留出见面时间。已按确认的 HTML 原型实现真实应用：邮箱密码/验证码登录、好友邀请确认、个人与好友日历、活动权限、开放时间、双方预约、改期版本链、取消审批、站内消息及 SMTP 发件箱。
 
-本仓库当前处于**模板状态**。它提供通用大纲和生成流程；业务代码、技术栈、运行命令尚未生成。
+Go 1.26.11 + 标准 HTTP/HTML/原生 JavaScript，MySQL 8.4 LTS + GORM 1.31.2。页面资源嵌入二进制，运行不需要 Node。真实运行截图：[桌面](docs/screenshots/app-desktop.png)、[手机](docs/screenshots/app-mobile.png)（合成测试账号）。设计依据见 [ADR-0001](docs/decisions/0001-tech-stack.md)、[ADR-0002](docs/decisions/0002-application-implementation.md)。
 
-## 快速开始
+## 在这台机器启动
 
-准备好需求文档，替换下面提示词中的项目名称、目标目录、需求文档和已有约束，然后交给具备文件与终端操作能力的 AI 执行。
+本机已经准备好 `.env`、独立 MySQL（13316）、业务表和 Mailpit。保留现有配置，在项目目录运行：
 
-本模板用于一次性初始化。完成后，新项目拥有自己的正式工程和说明文件；后续 AI 直接读取这些文件开展开发。
-
-```text
-请使用以下模板，为我初始化一个新项目：
-
-模板仓库：
-https://github.com/YYT-0901/Project-Structure-Template-4-AI-Era.git
-
-项目名称：<项目名称>
-目标目录：<本地目录>
-需求文档：<文档路径或需求正文>
-已有约束：<指定技术、部署环境等；没有则写“无”>
-
-这是一次性的项目初始化任务。请直接完成初始化，交付一个可以开始正式开发的工程。
-
-一、获取并理解模板
-
-将模板获取到目标目录。
-若目录已有内容，先检查并保留现有工作，不覆盖已有实现。
-
-读取模板中的 AGENTS.md、初始化流程及相关文件，理解其组织约定。
-模板仓库仅用于获取初始化材料，不向其推送新项目内容。
-
-二、根据需求生成正式项目
-
-1. 整理需求
-   提取项目目标、范围、核心流程、关键约束和验收条件。
-   保留需求来源，登记尚未明确的问题。
-
-2. 确定技术栈
-   尊重已有约束，其余技术选择根据需求自主确定。
-   核实版本、兼容性与官方资料，记录选型理由。
-   仅引入当前项目需要的组件。
-
-3. 构建工程骨架
-   按所选框架惯例建立源码目录和模块边界。
-   配置依赖、环境示例、启动、检查、测试和构建入口。
-   提供验证工程可运行所需的最小实现。
-   业务需求用于指导工程设计，本次不展开完整业务功能开发。
-
-4. 生成正式 AI 协作文件
-   将 AGENTS.md、rules、skills 和 MCP 配置按实际项目填写。
-   明确规则作用范围、技能触发条件和工具连接状态。
-   不引入与当前项目无关的规则或工具。
-
-5. 生成正式项目知识
-   根据需求、技术决策和实际工程填写 .memories/，更新索引。
-   明确区分已确定设计、已实现内容和待验证事项。
-   关键描述附真实文件路径或需求依据。
-
-三、结束初始化
-
-将 README.md 改为本项目的正式说明，包含真实运行命令。
-
-将正常工作入口切换为本项目自己的 AGENTS.md、rules、skills、
-.memories/ 和相关需求文件。移出正常入口中的模板占位说明与初始化指令；
-初始化记录仅作为历史依据保留。
-
-后续开发应直接遵循这些正式文件，无需重新读取模板仓库或重复初始化流程。
-
-执行适用的安装、启动、检查和构建验证。
-未执行的检查不得标记通过；未解决的问题需说明影响。
-
-关键业务歧义集中提出，其他初始化工作继续推进。
-常规工程选择在上述约束内自主完成。
-
-最终交付：
-- 已确定的技术栈及理由。
-- 项目目录与正式文档入口。
-- 安装、启动、检查和构建方法。
-- 实际验证结果。
-- 尚待明确的事项。
+```powershell
+Set-Location C:\Users\v_fytyou-PF6FMJYB\me\project\DateMe
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local.ps1
 ```
 
-初始化阶段、产出与验收细则见 [初始化流程](docs/bootstrap.md)，执行证据记录在 [初始化任务](.tasks/initialization.md)。
+打开 http://127.0.0.1:8080 。首次自行注册，在 http://127.0.0.1:8025 查看邮件中的真实随机验证码。邀请的朋友需先注册并接受邀请；可用两个浏览器窗口分别登录两个账号体验。新账号初始没有业务记录；联调虚拟数据只写入独立测试库，没有硬编码演示身份。
 
-## 固定结构
+Ctrl+C 停止前台应用；本机数据库和 Mailpit 独立运行。`scripts/local.ps1 -ServicesOnly` 只准备依赖。此脚本使用忽略目录 `.local/` 中本机已下载的工具；其他机器按下一节准备。若 8080 已启动，直接打开即可。
 
-```text
-.
-├── README.md                   项目入口，初始化后改写为产品说明
-├── AGENTS.md                   AI 协作入口与规则路由
-├── .agents/
-│   ├── README.md               rules / skills / MCP 的职责与加载说明
-│   ├── rules/                  可复用工程规范与项目专项规范
-│   ├── skills/project-bootstrap/SKILL.md
-│   └── mcp/                    连接清单、权限与配置示例
-├── .memories/
-│   ├── README.md               项目知识索引
-│   └── 01-…08-….md             项目概览、架构、开发与业务知识
-├── .tasks/                     当前任务、方案、进度与验证记录
-└── docs/
-    ├── bootstrap.md            初始化阶段、产出与验收
-    ├── prompts/bootstrap.md    可直接交给 AI 的初始化指令
-    ├── requirements/           原始需求与结构化摘要
-    └── decisions/              技术选型与重要设计决策
+Mailpit 只捕获本机开发邮件，不向公网发信。正式免费邮件商、域名、部署平台仍待选择；没有注册云服务或启用收费资源。
+
+## 从干净环境安装
+
+需要 Go 1.26.11、MySQL 8.4、SMTP；Python 3 仅用于生成本地密钥和测试。以下均在项目根目录执行：
+
+```powershell
+go mod download
+python -X utf8 scripts/init-local.py
 ```
 
-语言、框架、源码目录、测试工具、数据库、部署方式按需求确定。固定的是协作与文档结构；代码组织遵循选定框架的惯例，并记录模块边界，避免每次由模型自由发明。
+脚本在不存在时复制 `.env.example`，生成随机 APP_SECRET，不覆盖已有值或打印密钥。编辑 `.env` 的 MYSQL_*。保留密钥，重启不应重新生成。示例密码仅供回环开发。
 
-## 各类内容放在哪里
+可选 Docker Compose：
 
-| 内容 | 维护位置 | 原则 |
-| --- | --- | --- |
-| 用户要什么、验收什么 | `docs/requirements/` | 保留来源，区分需求和建议 |
-| 为什么选择这个方案 | `docs/decisions/` | 记录取舍、状态和适用条件 |
-| AI 每次如何开始工作 | `AGENTS.md` | 简短入口，指向详细规范 |
-| 必须遵守什么 | `.agents/rules/` | 标明作用范围与验证方式 |
-| 某类任务如何完成 | `.agents/skills/` | 明确触发条件、输入和产出 |
-| 可以连接什么工具 | `.agents/mcp/` | 声明连接不代表安装成功或获得操作授权 |
-| 项目目前是什么样 | `.memories/` | 只把有依据的内容写为事实 |
-| 这次做到哪里 | `.tasks/` | 记录当前进度和未完成事项 |
+```powershell
+docker compose up -d --wait mysql mailpit
+go run ./cmd/dateme -migrate
+go run ./cmd/dateme
+```
 
-同一规则只维护一份正文；其他文件链接引用。工具专用配置从这些来源适配，并记录加载验证结果。
+Compose 的数据库用户对开发库有建表权限，可执行首次迁移。使用已有 MySQL 时，先由管理员建 utf8mb4 库及迁移账号，以该账号的 MYSQL_* 环境运行 `go run ./cmd/dateme -migrate`；随后切回仅有业务表 CRUD 权限的运行账号。参见 [迁移说明](migrations/README.md)。本机 dateme 库已经迁移，运行账号没有建表权限，无需再次迁移。
 
-## 模板填写约定
+不使用 Docker 时可安装 [官方 Mailpit](https://mailpit.axllent.org/docs/install/)，本机运行示例：
 
-- `[待补充]`：缺少输入，不得自行补成已确定事实。
-- `[待实现]`：已有设计，代码或配置尚未落地。
-- `[未验证]`：已经生成，但尚无运行证据。
-- `不适用：原因`：确实不需要的能力，不为填满目录引入依赖。
+```powershell
+mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025
+```
 
-初始化后仍可保留非阻塞待办，但必须列出影响；验收必需项未完成时不能宣布初始化完成。需求和方案支持的内容可以先记录为设计，必须标明状态。
+正常启动必须有数据库、迁移和 APP_SECRET；缺失即退出，不降级为模拟。`-preview` 只供无数据库查看登录界面，不能注册/保存，`/readyz` 为503。正常模式 `/healthz` 为200，`/readyz` 真实探测数据库。远程运行需配置 PUBLIC_URL、HTTPS/Secure Cookie、MySQL TLS 和 SMTP TLS，当前没有验证公网部署。
 
-## 完成标准
+## 检查与构建
 
-- 技术选型有需求依据、明确版本和取舍。
-- 项目能从干净环境按文档安装、启动、检查与构建；不适用项有解释。
-- 最小可运行路径与真实需求有关，且有可观察的结果。
-- `AGENTS.md`、rules、skills、MCP 的入口与实际使用工具相符。
-- `.memories/` 指向真实文件，区分已实现、设计和待验证内容。
-- 初始化任务包含执行命令、结果、未完成事项和需求对应关系。
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 check
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 build
+.\bin\dateme.exe
+```
 
-这些标准约束产出与验证，不能保证不同模型逐字生成相同代码。
+等价命令：`go fmt ./...`、`go vet ./...`、`go test ./...`、`go build -trimpath -o bin/dateme.exe ./cmd/dateme`。脚本还支持 install/init/migrate/preview/run/test/integration。Linux/macOS 可用 Makefile，产物 `bin/dateme`。
+
+默认 `go test` 跳过真实 MySQL 项。运行业务集成测试前，提供独立、以 `_test` 结尾的空库和仅限该测试库的 DDL/CRUD/CREATE TEMPORARY TABLES 权限，然后显式设置 OS 环境（测试不加载 .env）：
+
+```powershell
+$env:MYSQL_HOST='127.0.0.1'
+$env:MYSQL_PORT='13316'
+$env:MYSQL_DATABASE='dateme_service_test'
+$env:MYSQL_USER='dateme'
+$env:MYSQL_PASSWORD='dateme_local_only' # 仅本机公开开发示例
+$env:MYSQL_TLS='false'
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 integration
+```
+
+集成测试显式迁移测试库，写入并清理自己创建的记录，验证真正的并发确认、字段权限、审批/版本链、回滚、开始边界、OTP/会话及发件恢复。结束后关闭该终端，避免把测试库配置带入正常启动。
+
+真实 API/浏览器联调入口为 [scripts/check-api.py](scripts/check-api.py)、[scripts/check-browser.cjs](scripts/check-browser.cjs)，步骤见 [验证记录](.tasks/implementation.md)。浏览器验证才需要可选 Playwright；不作为应用运行依赖。CI 已更新，尚未推送或触发远程执行。Docker 路径本机未执行。
+
+## 项目入口
+
+| 路径 | 职责 |
+| --- | --- |
+| [AGENTS.md](AGENTS.md)、[.memories/README.md](.memories/README.md) | 正式 AI 协作和项目知识 |
+| [docs/requirements/project.md](docs/requirements/project.md) | v0.4 需求、来源和验收 |
+| [docs/requirements/open-questions.md](docs/requirements/open-questions.md) | 仍待明确的业务及外部接入 |
+| [docs/architecture.md](docs/architecture.md) | 已实现架构、数据与 API |
+| cmd/dateme/、internal/service/、internal/httpserver/ | 装配、业务事务、HTTP |
+| web/templates/、web/static/、web/messages/ | 原型效果、真实请求与集中中文文案 |
+| migrations/、scripts/ | 显式建表、运行及验证入口 |
+| [.tasks/implementation.md](.tasks/implementation.md) | 本轮实际验证与限制 |
+| [prototypes/DateMe-v0.3.html](prototypes/DateMe-v0.3.html) | 已确认的历史评审原型，仍为独立虚拟模拟 |
+
+首版尚不提供密码找回、好友解除、自建活动删除、待确认预约编辑、数据清理与账号删除。数据保留和备份政策待定，公网邮件/部署/恢复验收未完成；这些不影响已实现的本机预约闭环。

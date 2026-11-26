@@ -1,32 +1,9 @@
-# 04 开发指南
+# 开发与验证
 
-状态：模板。尚无应用环境、依赖和可执行命令；下面各项不得当作已通过的操作。
+实际完整命令见根README。首次go mod download、python scripts/init-local.py；准备MySQL和SMTP，迁移账号运行go run ./cmd/dateme -migrate，然后普通账号go run ./cmd/dateme。本机已有原生依赖，可scripts/local.ps1运行，应用8080、邮件收件箱8025。
 
-## 环境要求
+scripts/dev.ps1支持install/init/migrate/preview/run/fmt/check/test/integration/build；check=格式+vet+test，build生成bin/dateme.exe。默认测试跳过数据库项；显式MYSQL_*指向独立*_test库、DATEME_MYSQL_TEST=1启用database/service集成，自动迁移仅在测试中执行。测试不读.env，结束清除OS覆盖。
 
-| 工具/服务 | 明确版本 | 用途与是否必需 | 安装依据 |
-| --- | --- | --- | --- |
-| [待补充] | [待补充] | [待补充] | [待补充] |
+scripts/check-api.py针对独立本机测试应用+Mailpit创建合成fixture，scripts/check-browser.cjs再通过真实Chrome操作。需要可选Playwright和CHROME_PATH，步骤/实际结果见.tasks/implementation.md；无fixture响应拦截。业务运行不依赖这些开发工具。
 
-## 安装、运行与检查
-
-填写真实命令，注明 shell、工作目录、配置前置条件和预期结果。多应用分别列明。
-
-| 操作 | 工作目录 | 命令 | 预期结果 | 最近验证记录 |
-| --- | --- | --- | --- | --- |
-| 安装依赖 | [待补充] | [待补充] | [待补充] | [未验证] |
-| 本地启动 | [待补充] | [待补充] | [待补充] | [未验证] |
-| 格式与静态检查 | [待补充] | [待补充] | [待补充] | [未验证] |
-| 测试 | [待补充] | [待补充] | [待补充] | [未验证] |
-| 构建/打包 | [待补充] | [待补充] | [待补充] | [未验证] |
-
-## 开发与排错
-
-- 新增功能的最短步骤和参考实现：[待补充]
-- 最小可运行路径与观察方式：[待补充]
-- 常见错误、日志位置和排查入口：[待补充]
-
-## 交付
-
-- CI 入口、检查项与产物：[待补充]
-- 部署前置条件、环境约束、验证与回退（按需）：[待补充]
+-preview不连库，只能看登录界面，ready503和写503属预期；不能声称业务可用。Docker Compose和远程CI未在本机执行，不把配置存在当作通过。

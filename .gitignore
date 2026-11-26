@@ -9,5 +9,8 @@
 .DS_Store
 Thumbs.db
 
-# 初始化后按所选技术栈补充依赖、缓存、日志和构建目录。
-# 不忽略依赖锁文件、.memories/、.tasks/ 或团队共享的 AI 配置。
+# Build outputs and isolated local tools/data/caches.
+/bin/
+/.local/
+/coverage.out
+*.log

@@ -1,0 +1,52 @@
+# DateMe 已实现架构
+
+2026-11-26，需求 v0.4。源码为准，关键取舍见 ADR-0002，验证见 `.tasks/implementation.md`。
+
+`cmd/dateme → config/database/migrations → service → httpserver → web`。标准 HTTP 单体，静态 HTML 入口与原生 JS；状态及权限在服务器维护，MySQL 是业务事实源。模板、JS、CSS、文案、tzdata 随二进制嵌入，无业务 localStorage、固定验证码或演示身份。
+
+## 模块与数据
+
+| 路径 | 已实现职责 |
+| --- | --- |
+| internal/service/models.go | 统一 Status、14 类业务模型 |
+| auth.go | 注册、密码/OTP登录、持久会话、限流 |
+| friends.go | 既有账号邮箱邀请、受邀者确认、规范用户对好友 |
+| calendar.go | 开放范围、两类活动、重叠校验、逐活动授权 |
+| booking.go | 提交/确认/拒绝/撤回、冲突失效、改期/取消提案和批准版本 |
+| state.go | 只读一致快照、忙闲安全投影、参与者预约详情 |
+| notification.go | 双方 Notice、SMTP outbox、租约/失败恢复/本人重试、到时过期 |
+| internal/httpserver/api.go | JSON边界、认证Cookie、Origin/CSRF、状态码 |
+| migrations/ | 显式SQL、版本检查/执行器，无AutoMigrate |
+
+表：users、sessions、verifications、auth_buckets、friendships、invitations、availabilities、bookings、activities、activity_grants、booking_versions、proposals、mail_tasks、notices；版本记录 schema_migrations。DDL 的外键、唯一约束和索引见 `0001_initial.sql`。
+
+## 核心不变量
+
+- 好友关系仅接受后建立、双向且不传递；活动详情授权不能代替好友关系。
+- 日历无详情权只返回 busy/公开名称与起止；私有字段和另一参与者不发送。主人与该预约人必需详情权不可撤销；只有主人可改授权成员。
+- 待确认无占用；确认/批准改期锁双方用户保护行、再查双方全部角色占用，区间 `[start,end)`，确认后使冲突待确认失效。原子写正式版本、占用、历史消息和发件任务。
+- MySQL 外键死锁1213有界重试整个事务。并发测试覆盖同一用户在两次预约中分别作为主人/预约人。
+- 改期提案单独持久化，一次一条，基于当前版本；批准重新验冲突后追加 previous_id 版本链。取消提案不释放时间，批准且尚未开始才释放，预约和版本历史保留。
+- 用户地区IANA时区、UTC入库；可09:30开始、持续整小时，不设产品时长/天数上限。前端识别DST不存在/歧义时间并拒绝含糊输入，服务器最终校验时刻与占用。
+- 每个已提交业务事件都给双方建立站内/邮件记录，后续状态不能吞掉先前邮件；SMTP失败不回滚业务。OTP过期/消费不再发送，SMTP已接收仍存在极小重复窗口，不承诺严格一次投递。
+
+## API
+
+| 方法/路径 | 作用 |
+| --- | --- |
+| GET /、/static/…、/messages/ui-zh-CN.js | 页面与嵌入资源 |
+| GET /healthz、/readyz | 存活、真实MySQL就绪 |
+| POST /api/auth/code | 用途绑定的邮箱发码，只回challenge，不回验证码 |
+| POST /api/auth/register、password、verify、logout | 注册、两种登录、退出（完整路径均为/api/auth/…） |
+| GET /api/state?week=YYYY-MM-DD | 本人/好友该周日历和本人相关业务状态，服务器裁剪字段 |
+| GET /api/bookings/{id} | 仅参与者的正式预约/版本详情 |
+| POST /api/friends/invite、/api/friends/reply | 邀请与受邀者确认/拒绝 |
+| POST /api/activities、/api/activities/visibility | 创建自建活动、主人修改逐活动权限/公开名 |
+| POST /api/availability、/api/preferences | 添加按日期开放、地区及新活动默认可见性 |
+| POST /api/bookings、/api/bookings/reply、/api/bookings/withdraw | 创建请求、主人处理、预约人撤回 |
+| POST /api/proposals、/api/proposals/reply | 发起与另一方审批改期/取消 |
+| POST /api/notifications/read、/api/notifications/retry | 本人已读/本人失败邮件重试 |
+
+请求字段在 `service.Command`、实际调用在 `web/messages/ui-zh-CN.js`。登录后写入必须带 X-CSRF-Token；浏览器Cookie为HttpOnly。错误只返回机器码，由前端集中本地化。输入32KiB上限，未知字段拒绝。
+
+日历按周查，预约/提案历史目前全量返回本人相关记录，通知最新200条；首版未做分页、大规模性能验收或保留清理。扩展用户规模前需要分页/监控与恢复设计，不能将当前测试视为生产容量承诺。

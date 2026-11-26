@@ -1,0 +1,422 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"dateme/internal/config"
+	"dateme/internal/database"
+	"dateme/migrations"
+	"dateme/web"
+
+	"gorm.io/gorm"
+)
+
+type fixture struct {
+	s *Service
+	u []User
+	t *testing.T
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var got *Error
+	if !errors.As(err, &got) || got.Code != code {
+		t.Fatalf("wanted %s, got %v", code, err)
+	}
+}
+
+func newFixture(t *testing.T, db *gorm.DB, c config.Config, catalog map[string]string) *fixture {
+	t.Helper()
+	s := New(db, c, catalog)
+	now := time.Date(2030, 6, 1, 0, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	f := &fixture{s: s, t: t}
+	for i := 0; i < 4; i++ {
+		u := User{ID: id(), Name: "Integration fixture", Email: id() + "@example.test", PasswordHash: "test-not-a-login", Timezone: "Asia/Shanghai", CreatedAt: now}
+		must(t, db.Create(&u).Error)
+		f.u = append(f.u, u)
+		must(t, db.Create(&Availability{ID: id(), OwnerID: u.ID, StartsAt: now.Add(time.Hour), EndsAt: now.Add(14 * 24 * time.Hour)}).Error)
+	}
+	for i := range f.u {
+		for j := i + 1; j < len(f.u); j++ {
+			a, b := canonical(f.u[i].ID, f.u[j].ID)
+			must(t, db.Create(&Friendship{UserA: a, UserB: b, CreatedAt: now}).Error)
+		}
+	}
+	t.Cleanup(func() {
+		ids, emails := []string{}, []string{}
+		for _, u := range f.u {
+			ids = append(ids, u.ID)
+			emails = append(emails, u.Email)
+		}
+		err := db.Transaction(func(tx *gorm.DB) error {
+			bookings := tx.Model(&Booking{}).Select("id").Where("owner_id IN ?", ids)
+			activities := tx.Model(&Activity{}).Select("id").Where("owner_id IN ?", ids)
+			for _, q := range []*gorm.DB{
+				tx.Where("booking_id IN (?)", bookings).Delete(&Notice{}),
+				tx.Where("booking_id IN (?)", bookings).Delete(&Proposal{}),
+				tx.Where("activity_id IN (?)", activities).Delete(&ActivityGrant{}),
+				tx.Where("owner_id IN ?", ids).Delete(&Activity{}),
+			} {
+				if q.Error != nil {
+					return q.Error
+				}
+			}
+			var versions []BookingVersion
+			if err := tx.Where("booking_id IN (?)", bookings).Order("number DESC").Find(&versions).Error; err != nil {
+				return err
+			}
+			for _, v := range versions {
+				if err := tx.Delete(&v).Error; err != nil {
+					return err
+				}
+			}
+			for _, q := range []*gorm.DB{
+				tx.Where("owner_id IN ?", ids).Delete(&Booking{}),
+				tx.Where("from_id IN ? OR to_id IN ?", ids, ids).Delete(&Invitation{}),
+				tx.Where("user_a IN ? OR user_b IN ?", ids, ids).Delete(&Friendship{}),
+				tx.Where("owner_id IN ?", ids).Delete(&Availability{}),
+				tx.Where("user_id IN ?", ids).Delete(&Session{}),
+				tx.Where("to_email IN ?", emails).Delete(&MailTask{}),
+				tx.Where("email IN ?", emails).Delete(&Verification{}),
+				tx.Where("id IN ?", ids).Delete(&User{}),
+			} {
+				if q.Error != nil {
+					return q.Error
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Errorf("fixture cleanup: %v", err)
+		}
+	})
+	return f
+}
+
+func (f *fixture) command(owner int, at string) Command {
+	a, err := time.Parse(time.RFC3339, "2030-06-03T"+at+":00+08:00")
+	must(f.t, err)
+	return Command{Owner: f.u[owner].ID, Title: "Fixture meeting", Place: "Private room", Notes: "Private notes", Start: instant(a), End: instant(a.Add(time.Hour)), ClientKey: id()}
+}
+func (f *fixture) book(requester, owner int, at string) Booking {
+	f.t.Helper()
+	c := f.command(owner, at)
+	must(f.t, f.s.createBooking(context.Background(), f.u[requester].ID, c))
+	var b Booking
+	must(f.t, f.s.DB.Where(&Booking{ClientKey: c.ClientKey, RequesterID: f.u[requester].ID}).Take(&b).Error)
+	return b
+}
+func (f *fixture) reload(b Booking) Booking {
+	f.t.Helper()
+	var got Booking
+	must(f.t, f.s.DB.Where(&Booking{ID: b.ID}).Take(&got).Error)
+	return got
+}
+
+func TestApplicationMySQLIntegration(t *testing.T) {
+	if os.Getenv("DATEME_MYSQL_TEST") != "1" {
+		t.Skip("set DATEME_MYSQL_TEST=1 and MYSQL_* for an isolated *_test database")
+	}
+	c, err := config.Load(false)
+	must(t, err)
+	if !strings.HasSuffix(c.MySQLDatabase, "_test") {
+		t.Fatal("dedicated *_test database required")
+	}
+	c.AppSecret = strings.Repeat("integration-public-fixture-key-", 2)
+	c.SMTPHost, c.SMTPPort, c.SMTPTLS = "127.0.0.1", "1", "none"
+	db, err := database.Open(context.Background(), c)
+	must(t, err)
+	pool, err := db.DB()
+	must(t, err)
+	defer pool.Close()
+	must(t, migrations.Apply(context.Background(), db))
+	catalog, err := web.Catalog()
+	must(t, err)
+	ctx := context.Background()
+
+	t.Run("cross-role concurrent confirmations serialize both calendars", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		for _, at := range []string{"09:30", "11:30", "14:30", "16:30"} {
+			a, b := f.book(0, 1, at), f.book(2, 0, at)
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			var wg sync.WaitGroup
+			for _, row := range []Booking{a, b} {
+				wg.Add(1)
+				go func(row Booking) {
+					defer wg.Done()
+					<-start
+					results <- f.s.replyBooking(ctx, row.OwnerID, Command{ID: row.ID, Accept: true})
+				}(row)
+			}
+			close(start)
+			wg.Wait()
+			close(results)
+			successes := 0
+			for err := range results {
+				if err == nil {
+					successes++
+				} else {
+					wantCode(t, err, "state_changed")
+				}
+			}
+			if successes != 1 {
+				t.Fatalf("expected one confirmation, got %d", successes)
+			}
+			a, b = f.reload(a), f.reload(b)
+			if !((a.Status == Confirmed && b.Status == Expired) || (b.Status == Confirmed && a.Status == Expired)) {
+				t.Fatalf("unexpected states %s/%s", a.Status, b.Status)
+			}
+		}
+	})
+
+	t.Run("private projection and mandatory participant access", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		b := f.book(0, 1, "09:30")
+		must(t, f.s.replyBooking(ctx, b.OwnerID, Command{ID: b.ID, Accept: true}))
+		must(t, f.s.visibility(ctx, b.OwnerID, Command{ID: "activity-" + b.ID, DetailUsers: []string{f.u[2].ID}}))
+		var a Activity
+		must(t, db.Where("booking_id = ?", b.ID).Take(&a).Error)
+		hidden, err := f.s.activityDTO(db, a, f.u[3].ID, b.RequesterID)
+		must(t, err)
+		for _, key := range []string{"place", "notes", "requester", "bookingId", "detailUsers"} {
+			if _, ok := hidden[key]; ok {
+				t.Fatalf("private projection contains %s", key)
+			}
+		}
+		if hidden["owner"] != b.RequesterID || hidden["id"] == "activity-"+b.ID {
+			t.Fatal("busy projection revealed another participant")
+		}
+		dto, err := f.s.bookingDTO(db, b, b.RequesterID)
+		must(t, err)
+		if len(dto["detailUsers"].([]string)) != 1 {
+			t.Fatal("requester can see unrelated ACL members")
+		}
+		must(t, f.s.visibility(ctx, b.OwnerID, Command{ID: "activity-" + b.ID, PublishName: true}))
+		must(t, db.Where(&Activity{ID: a.ID}).Take(&a).Error)
+		shared, err := f.s.activityDTO(db, a, b.RequesterID, b.RequesterID)
+		must(t, err)
+		if shared["notes"] != b.Notes {
+			t.Fatal("requester lost mandatory detail access")
+		}
+		published, err := f.s.activityDTO(db, a, f.u[3].ID, b.OwnerID)
+		must(t, err)
+		if published["title"] != b.Title {
+			t.Fatal("public name missing")
+		}
+		if _, ok := published["notes"]; ok {
+			t.Fatal("name publication leaked details")
+		}
+		_, err = f.s.BookingDetail(ctx, f.u[3].ID, b.ID)
+		wantCode(t, err, "forbidden")
+	})
+
+	t.Run("proposal persistence versions cancellation and idempotency", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		command := f.command(1, "09:30")
+		must(t, f.s.createBooking(ctx, f.u[0].ID, command))
+		var b Booking
+		must(t, db.Where(&Booking{ClientKey: command.ClientKey, RequesterID: f.u[0].ID}).Take(&b).Error)
+		must(t, f.s.replyBooking(ctx, b.OwnerID, Command{ID: b.ID, Accept: true}))
+		change := f.command(1, "14:30")
+		change.Booking = b.ID
+		change.Kind = "change"
+		must(t, f.s.createProposal(ctx, b.RequesterID, change))
+		var p Proposal
+		must(t, db.Where(&Proposal{BookingID: b.ID, Status: Pending}).Take(&p).Error)
+		if !f.reload(b).StartsAt.Equal(b.StartsAt) {
+			t.Fatal("unapproved proposal changed formal version")
+		}
+		wantCode(t, f.s.replyProposal(ctx, b.RequesterID, Command{ID: p.ID, Accept: true}), "forbidden")
+		// A new service instance proves approval does not depend on process memory.
+		restarted := New(db, c, catalog)
+		restarted.Now = f.s.Now
+		must(t, restarted.replyProposal(ctx, b.OwnerID, Command{ID: p.ID, Accept: true}))
+		var versions []BookingVersion
+		must(t, db.Where(&BookingVersion{BookingID: b.ID}).Order("number").Find(&versions).Error)
+		if len(versions) != 2 || versions[1].PreviousID == nil || *versions[1].PreviousID != versions[0].ID || !versions[0].StartsAt.Equal(b.StartsAt) {
+			t.Fatal("immutable linked version chain missing")
+		}
+		must(t, f.s.createBooking(ctx, b.RequesterID, command))
+		command.Title = "Changed retry"
+		wantCode(t, f.s.createBooking(ctx, b.RequesterID, command), "idempotency_conflict")
+		must(t, f.s.createProposal(ctx, b.RequesterID, Command{Booking: b.ID, Kind: "cancel"}))
+		p = Proposal{}
+		must(t, db.Where(&Proposal{BookingID: b.ID, Status: Pending}).Take(&p).Error)
+		if f.reload(b).Status != Confirmed {
+			t.Fatal("pending cancellation freed time")
+		}
+		must(t, f.s.replyProposal(ctx, b.OwnerID, Command{ID: p.ID, Accept: true}))
+		if f.reload(b).Status != Cancelled {
+			t.Fatal("cancellation missing")
+		}
+		var count int64
+		must(t, db.Model(&Activity{}).Where("booking_id = ?", b.ID).Count(&count).Error)
+		if count != 0 {
+			t.Fatal("cancelled booking still occupies time")
+		}
+		// Later status changes must never suppress earlier committed event emails.
+		var mails []MailTask
+		must(t, db.Where("ref_id = ? OR ref_id IN (?)", b.ID, db.Model(&Proposal{}).Select("id").Where(&Proposal{BookingID: b.ID})).Find(&mails).Error)
+		if len(mails) != 12 {
+			t.Fatalf("expected 6 events x 2 recipients, got %d", len(mails))
+		}
+		for _, m := range mails {
+			current, err := f.s.taskCurrent(db, m)
+			must(t, err)
+			if !current {
+				t.Fatal("historical event email was suppressed")
+			}
+		}
+	})
+
+	t.Run("transaction rolls back occupancy when notification persistence fails", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		b := f.book(0, 1, "09:30")
+		name := "integration:fail-notice"
+		must(t, db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+			if tx.Statement.Table == "notices" {
+				tx.AddError(errors.New("injected storage failure"))
+			}
+		}))
+		err := f.s.replyBooking(ctx, b.OwnerID, Command{ID: b.ID, Accept: true})
+		must(t, db.Callback().Create().Remove(name))
+		if err == nil {
+			t.Fatal("injected failure did not abort confirmation")
+		}
+		if f.reload(b).Status != Pending {
+			t.Fatal("failed confirmation committed")
+		}
+		var count int64
+		must(t, db.Model(&BookingVersion{}).Where(&BookingVersion{BookingID: b.ID}).Count(&count).Error)
+		if count != 0 {
+			t.Fatal("failed confirmation left a version")
+		}
+		must(t, f.s.replyBooking(ctx, b.OwnerID, Command{ID: b.ID, Accept: true}))
+	})
+
+	t.Run("start boundary expires requests and prevents cancellation", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		pending := f.book(0, 1, "09:30")
+		confirmed := f.book(2, 3, "09:30")
+		must(t, f.s.replyBooking(ctx, confirmed.OwnerID, Command{ID: confirmed.ID, Accept: true}))
+		must(t, f.s.createProposal(ctx, confirmed.RequesterID, Command{Booking: confirmed.ID, Kind: "cancel"}))
+		f.s.Now = func() time.Time { return confirmed.StartsAt }
+		wantCode(t, f.s.createProposal(ctx, confirmed.RequesterID, Command{Booking: confirmed.ID, Kind: "cancel"}), "activity_started")
+		must(t, f.s.Expire(ctx))
+		if f.reload(pending).Status != Expired || f.reload(confirmed).Status != Confirmed {
+			t.Fatal("incorrect expiry boundary")
+		}
+		var p Proposal
+		must(t, db.Where(&Proposal{BookingID: confirmed.ID}).Take(&p).Error)
+		if p.Status != Expired {
+			t.Fatal("stale proposal not expired")
+		}
+	})
+
+	t.Run("outbox failure ownership retry lease recovery and stale OTP", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		b := f.book(0, 1, "09:30")
+		var notice Notice
+		must(t, db.Where(&Notice{BookingID: b.ID, ToID: b.RequesterID}).Take(&notice).Error)
+		must(t, db.Model(&MailTask{ID: notice.MailID}).Update("created_at", f.s.Now().Add(-time.Hour)).Error)
+		found, err := f.s.ProcessMail(ctx)
+		must(t, err)
+		if !found {
+			t.Fatal("outbox job not claimed")
+		}
+		var job MailTask
+		must(t, db.Where(&MailTask{ID: notice.MailID}).Take(&job).Error)
+		if job.State != "failed" || job.Attempts != 1 || f.reload(b).Status != Pending {
+			t.Fatal("SMTP failure changed business state or lost retry")
+		}
+		wantCode(t, f.s.retryMail(ctx, f.u[3].ID, notice.ID), "not_found")
+		must(t, f.s.retryMail(ctx, b.RequesterID, notice.ID))
+		must(t, db.Where(&MailTask{ID: job.ID}).Take(&job).Error)
+		if job.State != "pending" || job.Attempts != 0 {
+			t.Fatal("manual retry not reset")
+		}
+		lease := f.s.Now().Add(-time.Second)
+		must(t, db.Model(&job).Select("state", "lease_until").Updates(&MailTask{State: "sending", LeaseUntil: &lease}).Error)
+		restarted := New(db, c, catalog)
+		restarted.Now = f.s.Now
+		found, err = restarted.ProcessMail(ctx)
+		must(t, err)
+		must(t, db.Where(&MailTask{ID: job.ID}).Take(&job).Error)
+		if !found || job.State != "failed" || job.Attempts != 1 {
+			t.Fatal("abandoned lease was not recovered")
+		}
+		v := Verification{ID: randomToken(32), Email: f.u[0].Email, Purpose: "login", Consumed: true, ExpiresAt: f.s.Now().Add(time.Minute), CreatedAt: f.s.Now()}
+		must(t, db.Create(&v).Error)
+		stale := MailTask{ID: id(), ToEmail: v.Email, Kind: "auth", RefID: v.ID, Subject: "Fixture", Body: "stale private code", State: "sending", LeaseUntil: &lease, NextAt: f.s.Now(), CreatedAt: f.s.Now().Add(-2 * time.Hour)}
+		must(t, db.Create(&stale).Error)
+		_, err = restarted.ProcessMail(ctx)
+		must(t, err)
+		must(t, db.Where(&MailTask{ID: stale.ID}).Take(&stale).Error)
+		if stale.State != "skipped" || stale.Body != "" || stale.Attempts != 0 {
+			t.Fatal("consumed OTP was sent during lease recovery")
+		}
+	})
+
+	t.Run("OTP failure count purpose expiry one-use sessions and password hashing", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		u := f.u[0]
+		v := Verification{ID: randomToken(32), Email: u.Email, Purpose: "login", ExpiresAt: f.s.Now().Add(time.Minute), CreatedAt: f.s.Now()}
+		v.CodeHash = f.s.codeHash(v, "483927")
+		must(t, db.Create(&v).Error)
+		command := Command{Email: u.Email, Challenge: v.ID, Code: "000000"}
+		for i := 0; i < 5; i++ {
+			wantCode(t, f.s.consumeCode(ctx, command, "login", func(*gorm.DB) error { return nil }), "invalid_code")
+		}
+		var got Verification
+		must(t, db.Where(&Verification{ID: v.ID}).Take(&got).Error)
+		if got.Attempts != 5 {
+			t.Fatal("failed attempts rolled back")
+		}
+		command.Code = "483927"
+		wantCode(t, f.s.consumeCode(ctx, command, "login", func(*gorm.DB) error { return nil }), "invalid_code")
+		v.ID = randomToken(32)
+		v.Attempts = 0
+		v.CodeHash = f.s.codeHash(v, "483927")
+		must(t, db.Create(&v).Error)
+		command.Challenge = v.ID
+		wantCode(t, f.s.consumeCode(ctx, command, "register", func(*gorm.DB) error { return nil }), "invalid_code")
+		must(t, f.s.consumeCode(ctx, command, "login", func(*gorm.DB) error { return nil }))
+		wantCode(t, f.s.consumeCode(ctx, command, "login", func(*gorm.DB) error { return nil }), "invalid_code")
+		v.ID = randomToken(32)
+		v.ExpiresAt = f.s.Now()
+		v.CodeHash = f.s.codeHash(v, "483927")
+		must(t, db.Create(&v).Error)
+		command.Challenge = v.ID
+		wantCode(t, f.s.consumeCode(ctx, command, "login", func(*gorm.DB) error { return nil }), "invalid_code")
+		hash, err := f.s.hashPassword(ctx, "Integration-passphrase")
+		must(t, err)
+		if !f.s.passwordMatches(ctx, "Integration-passphrase", hash) || f.s.passwordMatches(ctx, "wrong", hash) {
+			t.Fatal("password verification failed")
+		}
+		token, err := f.s.newSession(db, u.ID)
+		must(t, err)
+		session, err := f.s.Authenticate(ctx, token)
+		must(t, err)
+		if session.ID == token || session.UserID != u.ID {
+			t.Fatal("session storage is not hashed/bound")
+		}
+		must(t, f.s.Logout(ctx, session))
+		_, err = f.s.Authenticate(ctx, token)
+		wantCode(t, err, "unauthenticated")
+	})
+}

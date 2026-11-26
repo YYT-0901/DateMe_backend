@@ -1,38 +1,35 @@
-# AI 协作入口
+# DateMe AI 协作入口
+
+DateMe 是熟人间的日程与预约网页项目。根目录是独立 Go 模块 `dateme`，不是 CreatorHub 子项目。
 
 ## 开始工作
 
-1. 先读 [.memories/README.md](.memories/README.md)，按任务需要读取对应知识文件。
-2. 查看 `.tasks/` 中相关任务，延续已有决策和进度。
-3. 读取下面列出的适用规则；不要假设客户端自动加载 `.agents/`。
-4. 若项目尚处模板状态，按 [docs/bootstrap.md](docs/bootstrap.md) 初始化。
+1. 先读 [.memories/README.md](.memories/README.md)。
+2. 读 [正式需求](docs/requirements/project.md) 的相关 REQ 编号，以及 [.tasks/README.md](.tasks/README.md) 中对应任务。
+3. 按下表显式读取规则，不依赖客户端自动加载 rules。
+4. 不把草案建议当作已确认业务规则；集中澄清影响当前功能的业务歧义，其余工作继续。
 
-## 规则与技能路由
+## 路由
 
-| 触发条件 | 必读来源 |
+| 触发条件 | 来源与范围 |
 | --- | --- |
-| 编码或设计变更 | [.agents/rules/engineering.md](.agents/rules/engineering.md) |
-| 验证、修复和交付 | [.agents/rules/verification.md](.agents/rules/verification.md) |
-| 根据需求创建新项目或补齐初始化阶段 | [.agents/skills/project-bootstrap/SKILL.md](.agents/skills/project-bootstrap/SKILL.md) |
-| 接入或使用外部工具 | [.agents/mcp/README.md](.agents/mcp/README.md) |
+| 代码、配置或架构变更 | [.agents/rules/engineering.md](.agents/rules/engineering.md)，全仓库 |
+| Go、HTTP、GORM 变更 | [.agents/rules/go.md](.agents/rules/go.md)，cmd/、internal/、web/embed.go |
+| 预约、邀请、日历、权限、通知开发或排错 | [.agents/skills/dateme-booking-change/SKILL.md](.agents/skills/dateme-booking-change/SKILL.md) |
+| 验证与交付 | [.agents/rules/verification.md](.agents/rules/verification.md)，所有任务 |
+| HTML原型开发与评审 | [prototypes/AGENTS.md](prototypes/AGENTS.md)、[原型说明](prototypes/dateme-v0.3/README.md)，仅虚拟数据模拟，不作为正式业务实现 |
+| 外部工具接入 | [.agents/mcp/README.md](.agents/mcp/README.md)，当前无 MCP 连接 |
 
-新增专项规则时在此登记触发条件和路径。子目录如需额外约束，使用该目录的 `AGENTS.md`，只补充其职责范围内的差异。客户端的指令优先级以实际运行环境为准。
+## 工程边界
 
-## 工作约定
+- Go 1.26.11、标准库 HTTP/模板、MySQL 8.4 LTS、GORM，理由见 [ADR-0001](docs/decisions/0001-tech-stack.md)。
+- cmd/dateme 装配生命周期，internal/config 读配置，internal/database 连接数据库，internal/httpserver 处理 HTTP，web/ 存放嵌入页面、样式与文案。
+- 业务已在 internal/service/ 按关注点文件划分，边界见 [架构](docs/architecture.md) 和 ADR-0002，不预建空层或通用 repository。
+- 命令见 [README](README.md)。普通模式必须连接 MySQL；-preview 只允许回环地址，/readyz 为 503。
+- 启动不运行 AutoMigrate，业务 DDL 按 [迁移规范](migrations/README.md) 审查。
+- 不复用其他项目环境或凭据；仅操作本任务明确指定的 DateMe 资源。本机 MySQL/Mailpit SMTP 已连接；公网邮件与部署尚未接入。
+- 正式前端在 web/；prototypes/ 是保留的已确认虚拟评审历史，不作为真实鉴权或业务事实。
+- .env、.local/ 与构建产物不得提交，不记录密码、DSN、邮箱、私人行程或凭据。
+- 只改任务有关内容，保留既有工作；按用户已有授权持续完成可验证工作。
 
-- 实现前说明关键假设、范围和可验证目标。影响业务含义、技术栈或数据操作的歧义需澄清；常规实现细节沿用已确定规范。
-- 保持最小改动，不附带无关重构，不增加没有需求依据的依赖或基础设施。
-- 尊重已有工作，不覆盖他人的未提交修改。
-- 按既有授权完成工作；访问工具的能力不等于对外发布、数据写入或其他外部操作的授权。
-- 不把凭据、个人数据、内部环境地址从其他项目带入本项目。
-- 交付时说明修改、验证结果和剩余事项，不把计划或未运行的命令描述为已完成。
-
-## 项目专属约定
-
-初始化时在本节填写已确定的架构边界、命令文档链接、专项规则入口和环境操作限制。技术栈未确定前，不在这里写入特定语言或框架的要求。
-
-当前状态：模板；项目专属约定 `[待补充]`。
-
-## 知识维护
-
-重要功能、架构调整、性能优化或 Bug 修复后，检查受影响的 `.memories/`。更新长期有效的事实和入口；本次过程留在 `.tasks/`，取舍留在 `docs/decisions/`。没有知识变化时无需制造文档改动。
+重要变更检查受影响的 .memories/；长期事实附代码或需求依据，过程放 .tasks/，取舍放 docs/decisions/。初始化已经结束，历史资料不属于正常开发入口。
