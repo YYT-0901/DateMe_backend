@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"dateme/internal/service"
@@ -39,6 +40,13 @@ func New(ping PingFunc, application ...*service.Service) (http.Handler, error) {
 		backend = application[0]
 	}
 	registerAPI(mux, backend)
+	bundle, err := buildSkillBundle()
+	if err != nil {
+		return nil, err
+	}
+	registerAISettings(mux, backend, bundle)
+	agent := http.NewServeMux()
+	registerAgentAPI(agent, backend)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		var body bytes.Buffer
 		if err := tmpl.Execute(&body, copy); err != nil {
@@ -54,7 +62,9 @@ func New(ping PingFunc, application ...*service.Service) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	mux.Handle("GET /messages/ui-zh-CN.js", http.StripPrefix("/messages/", http.FileServer(http.FS(messages))))
+	for _, path := range []string{"/messages/ui-zh-CN.js", "/messages/ai-settings-zh-CN.js"} {
+		mux.Handle("GET "+path, http.StripPrefix("/messages/", http.FileServer(http.FS(messages))))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, "alive")
 	})
@@ -76,7 +86,11 @@ func New(ping PingFunc, application ...*service.Service) (http.Handler, error) {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Cache-Control", "no-store")
-		mux.ServeHTTP(w, r)
+		if r.URL.Path == agentBase || strings.HasPrefix(r.URL.Path, agentBase+"/") {
+			agent.ServeHTTP(w, r)
+		} else {
+			mux.ServeHTTP(w, r)
+		}
 	}), nil
 }
 

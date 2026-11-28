@@ -1,5 +1,7 @@
 # DateMe 任务入口
 
+- [AI integration v1.11.1](ai-integration-v1.11.1.md) tracks scoped personal access tokens, the versioned API, the downloadable Skill, and verification.
+
 - [预约时间设置调整](availability-ui-adjustments.md)：统一控件与布局、新注册默认时间、暂停后保留输入及首页直接覆盖。
 
 - [Daily availability and date overrides](default-availability.md): REQ-003 daily defaults, custom dates, closed days and verification.

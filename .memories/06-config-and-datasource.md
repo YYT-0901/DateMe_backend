@@ -8,6 +8,7 @@
 | MYSQL_HOST/PORT/DATABASE/USER/PASSWORD/TLS | 普通启动必需；远程TLS=true；UTC/utf8mb4池在database/mysql.go |
 | APP_SECRET | 至少32字节，验证码HMAC所需；本地生成，不提交、不轮换重启 |
 | COOKIE_SECURE | 远程true，回环HTTP开发false |
+| AI_TRUST_NGROK_PROXY | Trust a local ngrok agent for AI endpoints. Requires a loopback IP, an HTTPS public origin, and Secure cookies. See `internal/config/config.go` and `internal/httpserver/agent.go`. |
 | SMTP_HOST/PORT/FROM/TLS/USER/PASSWORD | 默认回环Mailpit1025；远程TLS或STARTTLS验证证书 |
 | MYSQL_ROOT_PASSWORD | 可选Compose建库用，应用不读 |
 | DATEME_MYSQL_TEST | 显式1启用真实集成，只允许*_test库 |

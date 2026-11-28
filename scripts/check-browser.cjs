@@ -4,11 +4,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const root = path.resolve(__dirname, "..");
+const fixtureDir = process.env.DATEME_E2E_DIR || path.join(root, ".local");
 const fixture = JSON.parse(
-  fs.readFileSync(path.join(root, ".local/live-fixtures.json")),
+  fs.readFileSync(path.join(fixtureDir, "live-fixtures.json")),
 );
 const results = [];
-const output = path.join(root, ".local/browser-qa");
+const output = path.join(fixtureDir, "browser-qa");
 const contexts = [];
 const errors = [];
 const title = "一起逛逛新书店 " + Date.now();
@@ -368,6 +369,70 @@ async function main() {
       await page.setViewportSize({width:390,height:844});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await page.screenshot({path:path.join(output,"availability-mobile.png"),fullPage:true});
+    });
+    await check("AI settings issue, hide and revoke a credential on desktop and mobile", async function () {
+      const page = await login("f");
+      await nav(page, "偏好设置");
+      await page.getByRole("button", { name: "AI 接入", exact: true }).click();
+      await page.getByRole("heading", { name: "创建访问令牌" }).waitFor();
+      const download = page.waitForEvent("download");
+      await page.getByRole("link", { name: "下载 Skill v1.11.1" }).click();
+      assert.equal((await download).suggestedFilename(), "dateme-skill-v1.11.1.zip");
+      await page.selectOption("#ai-preset", "scheduling");
+      assert.equal(await page.locator('[value="bookings:write"]').isChecked(), true);
+      assert.equal(await page.locator('[value="bookings:respond"]').isChecked(), false);
+      await page.selectOption("#ai-preset", "read");
+      await page.getByLabel("名称", { exact: true }).fill("Browser integration fixture");
+      const mail = process.env.DATEME_E2E_MAIL || "http://127.0.0.1:8025";
+      const search = mail + "/api/v1/search?query=" + encodeURIComponent("to:" + fixture.users.f.email);
+      async function messages() {
+        const response = await fetch(search);
+        assert.ok(response.ok);
+        return (await response.json()).messages || [];
+      }
+      const before = new Set((await messages()).map(item => item.ID));
+      await page.getByRole("button", { name: "获取验证码", exact: true }).click();
+      await page.getByText("验证码已提交发送，请查看邮箱。").waitFor();
+      let code;
+      for (let attempt = 0; attempt < 40 && !code; attempt++) {
+        for (const item of (await messages()).filter(item => !before.has(item.ID))) {
+          const body = await (await fetch(mail + "/api/v1/message/" + item.ID)).json();
+          code = body.Text.match(/验证码[：:]\s*(\d{6})/)?.[1];
+          if (code) break;
+        }
+        if (!code) await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      assert.ok(code, "token OTP reached Mailpit");
+      await page.getByLabel("邮箱验证码", { exact: true }).fill(code);
+      await page.getByRole("checkbox", { name: /令牌只显示一次/ }).check();
+      await page.getByRole("button", { name: "创建令牌", exact: true }).click();
+      const value = page.locator("#ai-secret-value");
+      await value.waitFor();
+      assert.equal(await value.getAttribute("type"), "password");
+      const secret = await value.inputValue();
+      assert.ok(secret.startsWith("dm_live_"));
+      const header = { Authorization: "Bearer " + secret };
+      const capabilities = await page.request.get(fixture.base + "/api/v1/me", { headers: header });
+      assert.equal(capabilities.status(), 200);
+      assert.ok((await capabilities.json()).data.scopes.includes("calendar:read"));
+      await page.getByRole("button", { name: "关闭", exact: true }).click();
+      assert.equal(await value.inputValue(), "");
+      await page.getByRole("button", { name: "最近操作", exact: true }).click();
+      await page.getByText("/api/v1/me", { exact: false }).waitFor();
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await page.screenshot({ path: path.join(output, "ai-settings-mobile.png"), fullPage: true });
+      page.once("dialog", dialog => dialog.accept());
+      await page.getByRole("button", { name: "撤销令牌", exact: true }).click();
+      await page.locator(".ai-token").getByText("已撤销", { exact: true }).waitFor();
+      const revoked = await page.request.get(fixture.base + "/api/v1/me", { headers: header });
+      assert.equal(revoked.status(), 401);
+      await page.setViewportSize({ width: 1440, height: 1080 });
+      await refreshed(page);
+      await nav(page, "偏好设置");
+      await page.getByRole("button", { name: "AI 接入", exact: true }).click();
+      await page.locator(".ai-token").getByText("已撤销", { exact: true }).waitFor();
+      assert.equal(await page.locator("#ai-secret-value").inputValue(), "");
     });
     assert.deepEqual(errors, [], "browser page errors");
   } catch (error) {

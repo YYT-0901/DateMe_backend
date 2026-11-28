@@ -7,7 +7,7 @@ import (
 
 // Files keeps the UI and its copy available in the standalone binary.
 //
-//go:embed templates/*.html static/*.css static/*.js messages/*.json messages/*.js
+//go:embed templates/*.html static/*.css static/*.js messages/*.json messages/*.js skill
 var Files embed.FS
 
 func Catalog() (map[string]string, error) {

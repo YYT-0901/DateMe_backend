@@ -107,6 +107,7 @@ func (s *Service) createActivity(ctx context.Context, user string, c Command) er
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
+		c.setCreatedID(row.ID)
 		return setGrants(tx, row, c.DetailUsers)
 	})
 }

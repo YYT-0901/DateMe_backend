@@ -1,8 +1,10 @@
 # 显式数据库迁移
 
-Migrations: `0001_initial.sql`, `0002_availability_rules.sql`, and `migrate.go`.
-Normal startup requires schema version 2 and never runs AutoMigrate. Migration
-0002 adds `availability_rules`; existing users and dated intervals are preserved.
+Normal startup requires schema version 3 and checks it through `migrate.go`.
+Apply the numbered SQL migrations explicitly. Migration 0002 adds
+`availability_rules` and preserves existing users and dated intervals.
+Migration 0003 adds token, audit, and idempotency tables and allows notices
+without a booking reference for token lifecycle events.
 An empty `day` identifies the daily default, while `YYYY-MM-DD` identifies an
 owner-local date override. Apply explicitly with the migration account before
 starting the updated application.

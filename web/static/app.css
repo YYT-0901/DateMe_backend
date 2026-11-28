@@ -1336,6 +1336,43 @@ button svg {
   gap: 5px;
   align-content: start;
 }
+
+.ai-section {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 18px;
+}
+.ai-section fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.ai-scopes {
+  margin: 0 0 18px;
+}
+.ai-section .button {
+  margin-top: 6px;
+}
+.ai-section dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+}
+.ai-section dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ai-token {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.ai-token small {
+  display: block;
+}
+.ai-section .row {
+  flex-wrap: wrap;
+}
 .settings-nav button {
   text-align: left;
   padding: 12px;

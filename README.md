@@ -53,6 +53,29 @@ mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025
 
 正常启动必须有数据库、迁移和 APP_SECRET；缺失即退出，不降级为模拟。`-preview` 只供无数据库查看登录界面，不能注册/保存，`/readyz` 为503。正常模式 `/healthz` 为200，`/readyz` 真实探测数据库。远程运行需配置 PUBLIC_URL、HTTPS/Secure Cookie、MySQL TLS 和 SMTP TLS，当前没有验证公网部署。
 
+## AI Integration v1.11.1
+
+Apply migration 0003 using the migration account before starting the new
+binary. Sign in and open **偏好设置 → AI 接入** to create a scoped token with an
+email code and download the Skill ZIP. Configure the API base URL and the
+token in the client’s secure secret facility. Call `GET /api/v1/me` to verify
+the token, then use the OpenAPI contract shipped in the ZIP. A token-free ZIP
+download is available from the same settings tab.
+
+Loopback HTTP is supported for local development. For an HTTPS deployment that
+terminates TLS at a loopback reverse proxy, bind DateMe to loopback, set the
+HTTPS `PUBLIC_URL` and `COOKIE_SECURE=true`, enable
+`AI_TRUST_LOOPBACK_PROXY=true`, and have the proxy overwrite
+`X-Forwarded-Proto` and `X-Real-IP` while preserving the public Host header.
+Optional rate limits and the token verifier key are documented in
+`.env.example`. Keep the verifier key stable to preserve issued tokens.
+
+For a local ngrok HTTP tunnel, set `AI_TRUST_NGROK_PROXY=true` in place of
+`AI_TRUST_LOOPBACK_PROXY`. Keep DateMe bound to a loopback IP, use the ngrok
+HTTPS origin for `PUBLIC_URL`, and preserve the public Host in ngrok. Restart
+DateMe after changing these settings. DateMe uses the scheme and client IP
+that ngrok appends to the forwarded headers.
+
 ## 检查与构建
 
 ```powershell
@@ -84,7 +107,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 integration
 | 路径 | 职责 |
 | --- | --- |
 | [AGENTS.md](AGENTS.md)、[.memories/README.md](.memories/README.md) | 正式 AI 协作和项目知识 |
-| [docs/requirements/project.md](docs/requirements/project.md) | v0.4 需求、来源和验收 |
+| [docs/requirements/project.md](docs/requirements/project.md)、[AI Integration v1.11.1](docs/requirements/ai-integration-v1.11.1.md) | v0.4 业务基线与 v1.11.1 AI 接入 |
 | [docs/requirements/open-questions.md](docs/requirements/open-questions.md) | 仍待明确的业务及外部接入 |
 | [docs/architecture.md](docs/architecture.md) | 已实现架构、数据与 API |
 | cmd/dateme/、internal/service/、internal/httpserver/ | 装配、业务事务、HTTP |

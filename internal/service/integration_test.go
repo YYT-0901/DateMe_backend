@@ -66,7 +66,7 @@ func newFixture(t *testing.T, db *gorm.DB, c config.Config, catalog map[string]s
 			bookings := tx.Model(&Booking{}).Select("id").Where("owner_id IN ?", ids)
 			activities := tx.Model(&Activity{}).Select("id").Where("owner_id IN ?", ids)
 			for _, q := range []*gorm.DB{
-				tx.Where("booking_id IN (?)", bookings).Delete(&Notice{}),
+				tx.Where("to_id IN ?", ids).Delete(&Notice{}),
 				tx.Where("booking_id IN (?)", bookings).Delete(&Proposal{}),
 				tx.Where("activity_id IN (?)", activities).Delete(&ActivityGrant{}),
 				tx.Where("owner_id IN ?", ids).Delete(&Activity{}),
@@ -91,6 +91,9 @@ func newFixture(t *testing.T, db *gorm.DB, c config.Config, catalog map[string]s
 				tx.Where("owner_id IN ?", ids).Delete(&Availability{}),
 				tx.Where("owner_id IN ?", ids).Delete(&AvailabilityRule{}),
 				tx.Where("user_id IN ?", ids).Delete(&Session{}),
+				tx.Where("owner_id IN ?", ids).Delete(&AccessTokenEvent{}),
+				tx.Where("owner_id IN ?", ids).Delete(&AccessToken{}),
+				tx.Where("owner_id IN ?", ids).Delete(&AgentWrite{}),
 				tx.Where("to_email IN ?", emails).Delete(&MailTask{}),
 				tx.Where("email IN ?", emails).Delete(&Verification{}),
 				tx.Where("id IN ?", ids).Delete(&User{}),
@@ -148,6 +151,12 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 	must(t, migrations.Apply(context.Background(), db))
 	catalog, err := web.Catalog()
 	must(t, err)
+	t.Run("agent idempotency rollback and concurrent booking decisions", func(t *testing.T) {
+		testAgentTransactions(t, newFixture(t, db, c, catalog))
+	})
+	t.Run("agent token lifecycle and session-bound verification", func(t *testing.T) {
+		testAgentTokens(t, newFixture(t, db, c, catalog))
+	})
 	ctx := context.Background()
 
 	t.Run("daily defaults date replacement closure and booking revalidation", func(t *testing.T) {
@@ -392,7 +401,7 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		f := newFixture(t, db, c, catalog)
 		b := f.book(0, 1, "09:30")
 		var notice Notice
-		must(t, db.Where(&Notice{BookingID: b.ID, ToID: b.RequesterID}).Take(&notice).Error)
+		must(t, db.Where(&Notice{BookingID: &b.ID, ToID: b.RequesterID}).Take(&notice).Error)
 		must(t, db.Model(&MailTask{ID: notice.MailID}).Update("created_at", f.s.Now().Add(-time.Hour)).Error)
 		found, err := f.s.ProcessMail(ctx)
 		must(t, err)

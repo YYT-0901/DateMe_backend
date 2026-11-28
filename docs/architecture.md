@@ -61,3 +61,12 @@ same owner row used by booking transactions. No future rows are generated.
 请求字段在 `service.Command`、实际调用在 `web/messages/ui-zh-CN.js`。登录后写入必须带 X-CSRF-Token；浏览器Cookie为HttpOnly。错误只返回机器码，由前端集中本地化。输入32KiB上限，未知字段拒绝。
 
 日历按周查，预约/提案历史目前全量返回本人相关记录，通知最新200条；首版未做分页、大规模性能验收或保留清理。扩展用户规模前需要分页/监控与恢复设计，不能将当前测试视为生产容量承诺。
+
+## Agent API v1
+
+`/api/v1` authenticates Bearer tokens and checks scopes before delegating to
+`internal/service`. Session and CSRF protection apply to the separate
+`/api/ai` token settings routes. Agent reads reuse the calendar and booking
+privacy projections with bounded ranges and signed keyset pagination.
+Successful writes and their idempotency results commit together. See
+[ADR-0003](decisions/0003-agent-api.md) for the transaction and trust boundaries.

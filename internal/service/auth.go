@@ -32,11 +32,12 @@ func (s *Service) rateLimit(ctx context.Context, key string, maximum int, window
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&AuthBucket{ID: key}).Take(&row).Error; err != nil {
 			return err
 		}
+		now = s.Now()
 		if !now.Before(row.WindowStart.Add(window)) {
 			row.Count = 0
 			row.WindowStart = now
 		}
-		if row.Count >= maximum || now.Before(row.LastAt.Add(cooldown)) {
+		if row.Count >= maximum || cooldown > 0 && now.Before(row.LastAt.Add(cooldown)) {
 			return &Error{"rate_limited", 429}
 		}
 		row.Count++
@@ -45,22 +46,35 @@ func (s *Service) rateLimit(ctx context.Context, key string, maximum int, window
 	})
 }
 func (s *Service) codeHash(v Verification, code string) string {
+	return s.boundCodeHash(v, code, "")
+}
+func (s *Service) boundCodeHash(v Verification, code, binding string) string {
 	h := hmac.New(sha256.New, []byte(s.Config.AppSecret))
 	h.Write([]byte(v.ID + "\x00" + v.Email + "\x00" + v.Purpose + "\x00" + code))
+	if binding != "" {
+		h.Write([]byte("\x00" + binding))
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (s *Service) SendCode(ctx context.Context, c Command, ip string) (string, error) {
+	if c.Purpose != "register" && c.Purpose != "login" {
+		return "", bad("invalid_purpose")
+	}
+	return s.sendCode(ctx, c, ip, "")
+}
+func (s *Service) sendCode(ctx context.Context, c Command, ip, binding string) (string, error) {
 	email, err := normalizeEmail(c.Email)
 	if err != nil {
 		return "", err
 	}
-	if c.Purpose != "register" && c.Purpose != "login" {
-		return "", bad("invalid_purpose")
-	}
 	if err := s.rateLimit(ctx, "code-ip:"+ip, 30, time.Hour, 0); err != nil {
 		return "", err
 	}
-	if err := s.rateLimit(ctx, "code-email:"+email, 5, time.Hour, time.Minute); err != nil {
+	emailBucket := "code-email:" + email
+	if c.Purpose == tokenOTP {
+		emailBucket = "token-code-email:" + email
+	}
+	if err := s.rateLimit(ctx, emailBucket, 5, time.Hour, time.Minute); err != nil {
 		return "", err
 	}
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
@@ -69,7 +83,7 @@ func (s *Service) SendCode(ctx context.Context, c Command, ip string) (string, e
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
 	v := Verification{ID: randomToken(32), Email: email, Purpose: c.Purpose, ExpiresAt: s.Now().Add(10 * time.Minute), CreatedAt: s.Now()}
-	v.CodeHash = s.codeHash(v, code)
+	v.CodeHash = s.boundCodeHash(v, code, binding)
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&v).Error; err != nil {
 			return err
@@ -90,6 +104,9 @@ func (s *Service) SendCode(ctx context.Context, c Command, ip string) (string, e
 
 // consumeCode commits failed-attempt counters, including when authentication fails.
 func (s *Service) consumeCode(ctx context.Context, c Command, purpose string, success func(*gorm.DB) error) error {
+	return s.consumeBoundCode(ctx, c, purpose, "", success)
+}
+func (s *Service) consumeBoundCode(ctx context.Context, c Command, purpose, binding string, success func(*gorm.DB) error) error {
 	email, err := normalizeEmail(c.Email)
 	if err != nil {
 		return err
@@ -112,7 +129,7 @@ func (s *Service) consumeCode(ctx context.Context, c Command, purpose string, su
 			return nil
 		}
 		v.Attempts++
-		if !hmac.Equal([]byte(v.CodeHash), []byte(s.codeHash(v, c.Code))) {
+		if !hmac.Equal([]byte(v.CodeHash), []byte(s.boundCodeHash(v, c.Code, binding))) {
 			failure = bad("invalid_code")
 			return tx.Model(&v).Update("attempts", v.Attempts).Error
 		}

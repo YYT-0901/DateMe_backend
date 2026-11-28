@@ -59,7 +59,7 @@ func (s *Service) emit(tx *gorm.DB, b Booking, event, actor, kind, ref string, e
 		if err := tx.Create(&task).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&Notice{ID: id(), ToID: to, BookingID: b.ID, Title: title, Body: s.message("notice_body", data), MailID: task.ID, CreatedAt: s.Now()}).Error; err != nil {
+		if err := tx.Create(&Notice{ID: id(), ToID: to, BookingID: &b.ID, Title: title, Body: s.message("notice_body", data), MailID: task.ID, CreatedAt: s.Now()}).Error; err != nil {
 			return err
 		}
 	}
@@ -93,7 +93,7 @@ func (s *Service) taskCurrent(tx *gorm.DB, m MailTask) (bool, error) {
 			return false, err
 		}
 		return !v.Consumed && s.Now().Before(v.ExpiresAt), nil
-	case "booking", "proposal":
+	case "booking", "proposal", "token":
 		// Each committed business event must be delivered, even if the request
 		// subsequently changes state. The message describes an event in history.
 		return true, nil

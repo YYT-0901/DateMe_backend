@@ -1,4 +1,7 @@
 {
+  "token_created": "已创建 AI 访问令牌",
+  "token_revoked": "已撤销 AI 访问令牌",
+  "token_security_body": "如非本人操作，请登录 DateMe，在 AI 接入设置中检查并撤销未知令牌。",
   "tagline": "给见面留一点时间",
   "title": "把时间留给，想见的人。",
   "intro": "管理自己的日程，向朋友发出邀请，让每一次见面都有清楚的约定。",

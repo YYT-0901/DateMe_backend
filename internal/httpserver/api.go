@@ -97,6 +97,9 @@ func sameOrigin(r *http.Request, s *service.Service) bool {
 func setSession(w http.ResponseWriter, s *service.Service, token string) {
 	http.SetCookie(w, &http.Cookie{Name: "dateme_session", Value: token, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600})
 }
+func validCSRF(session service.Session, r *http.Request) bool {
+	return subtle.ConstantTimeCompare([]byte(session.CSRF), []byte(r.Header.Get("X-CSRF-Token"))) == 1
+}
 func registerAPI(mux *http.ServeMux, s *service.Service) {
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		if s == nil {
@@ -185,7 +188,7 @@ func registerAPI(mux *http.ServeMux, s *service.Service) {
 			apiError(w, err)
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(session.CSRF), []byte(r.Header.Get("X-CSRF-Token"))) != 1 {
+		if !validCSRF(session, r) {
 			apiError(w, &service.Error{Code: "csrf_failed", Status: 403})
 			return
 		}

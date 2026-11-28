@@ -16,6 +16,11 @@ var initial string
 //go:embed 0002_availability_rules.sql
 var availabilityRules string
 
+//go:embed 0003_ai_integration.sql
+var aiIntegration string
+
+var scripts = []string{initial, availabilityRules, aiIntegration}
+
 type SchemaMigration struct {
 	Version   uint `gorm:"primaryKey"`
 	AppliedAt time.Time
@@ -39,7 +44,7 @@ func Apply(ctx context.Context, db *gorm.DB) error {
 		if err := conn.Exec("CREATE TABLE IF NOT EXISTS schema_migrations (version INT UNSIGNED PRIMARY KEY, applied_at DATETIME(6) NOT NULL) ENGINE=InnoDB").Error; err != nil {
 			return err
 		}
-		for i, script := range []string{initial, availabilityRules} {
+		for i, script := range scripts {
 			version := uint(i + 1)
 			var count int64
 			if err := conn.Model(&SchemaMigration{}).Where(&SchemaMigration{Version: version}).Count(&count).Error; err != nil {
@@ -65,7 +70,7 @@ func Apply(ctx context.Context, db *gorm.DB) error {
 }
 func Check(ctx context.Context, db *gorm.DB) error {
 	var row SchemaMigration
-	if err := db.WithContext(ctx).Where(&SchemaMigration{Version: 2}).Take(&row).Error; err != nil {
+	if err := db.WithContext(ctx).Where(&SchemaMigration{Version: uint(len(scripts))}).Take(&row).Error; err != nil {
 		return errors.New("database schema missing; run the explicit migrate command using a migration account")
 	}
 	return nil

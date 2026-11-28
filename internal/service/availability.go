@@ -42,6 +42,20 @@ func hoursRule(user, day, start, end string, closed bool) (AvailabilityRule, err
 func saveRule(tx *gorm.DB, r AvailabilityRule) error {
 	return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "owner_id"}, {Name: "day"}}, DoUpdates: clause.AssignmentColumns([]string{"closed", "start_minute", "end_minute"})}).Create(&r).Error
 }
+
+func (s *Service) setDefaultAvailability(ctx context.Context, user string, p HoursPreference) error {
+	rule, err := hoursRule(user, "", p.Start, p.End, false)
+	if err != nil {
+		return err
+	}
+	rule.Closed = !p.Enabled
+	return s.transaction(ctx, func(tx *gorm.DB) error {
+		if err := lockUsers(tx, user); err != nil {
+			return err
+		}
+		return saveRule(tx, rule)
+	})
+}
 func (s *Service) savePreferences(ctx context.Context, user string, c Command) error {
 	var rule AvailabilityRule
 	if p := c.DefaultAvailability; p != nil {

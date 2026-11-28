@@ -141,14 +141,7 @@ func (s *Service) State(ctx context.Context, session Session, week string) (map[
 		}
 		proposalsDTO := []any{}
 		for _, p := range proposals {
-			dto := map[string]any{"id": p.ID, "booking": p.BookingID, "kind": p.Kind, "from": p.FromID, "to": p.ToID, "status": p.Status, "base": p.Base, "reason": p.Reason}
-			if p.StartsAt != nil {
-				dto["start"] = instant(*p.StartsAt)
-			}
-			if p.EndsAt != nil {
-				dto["end"] = instant(*p.EndsAt)
-			}
-			proposalsDTO = append(proposalsDTO, dto)
+			proposalsDTO = append(proposalsDTO, proposalDTO(p))
 		}
 		result["proposals"] = proposalsDTO
 		visibility := "private"
@@ -250,7 +243,7 @@ func (s *Service) bookingDTO(tx *gorm.DB, b Booking, viewer string) (map[string]
 	revision := uint(0)
 	for _, v := range versions {
 		revision = v.Number
-		versionDTO = append(versionDTO, map[string]any{"number": v.Number, "start": instant(v.StartsAt), "end": instant(v.EndsAt), "title": v.Title, "by": v.ApprovedBy, "at": instant(v.CreatedAt), "previous": v.PreviousID})
+		versionDTO = append(versionDTO, map[string]any{"id": v.ID, "number": v.Number, "start": instant(v.StartsAt), "end": instant(v.EndsAt), "title": v.Title, "by": v.ApprovedBy, "at": instant(v.CreatedAt), "previous": v.PreviousID})
 	}
 	dto := map[string]any{"id": b.ID, "owner": b.OwnerID, "requester": b.RequesterID, "title": b.Title, "place": b.Place, "notes": b.Notes, "start": instant(b.StartsAt), "end": instant(b.EndsAt), "status": b.Status, "reason": "", "revision": revision, "versions": versionDTO, "publishName": false, "publicName": "", "detailUsers": []string{b.RequesterID}}
 	if b.Reason != "" {

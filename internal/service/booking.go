@@ -14,7 +14,7 @@ import (
 
 func (s *Service) bookingTransaction(ctx context.Context, bookingID string, fn func(*gorm.DB, *Booking) error) error {
 	var original Booking
-	if err := s.DB.WithContext(ctx).Where(&Booking{ID: bookingID}).Take(&original).Error; err != nil {
+	if err := s.businessDB(ctx).Where(&Booking{ID: bookingID}).Take(&original).Error; err != nil {
 		return notFound(err)
 	}
 	return s.transaction(ctx, func(tx *gorm.DB) error {
@@ -49,6 +49,7 @@ func (s *Service) createBooking(ctx context.Context, user string, c Command) err
 		err := tx.Where(&Booking{RequesterID: user, ClientKey: c.ClientKey}).Take(&existing).Error
 		if err == nil {
 			if existing.RequestHash == requestHash {
+				c.setCreatedID(existing.ID)
 				return nil
 			}
 			return bad("idempotency_conflict")
@@ -71,6 +72,7 @@ func (s *Service) createBooking(ctx context.Context, user string, c Command) err
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
+		c.setCreatedID(row.ID)
 		return s.emit(tx, row, "submitted", user, "booking", row.ID, Pending)
 	})
 }
@@ -103,7 +105,7 @@ func (s *Service) replyBooking(ctx context.Context, user string, c Command) erro
 		if c.Accept {
 			target = Confirmed
 		}
-		if b.Status == target {
+		if b.Status == target && !isAgentWrite(ctx) {
 			return nil
 		}
 		if b.Status != Pending {
@@ -150,7 +152,7 @@ func (s *Service) withdraw(ctx context.Context, user string, c Command) error {
 		if b.RequesterID != user {
 			return denied()
 		}
-		if b.Status == Withdrawn {
+		if b.Status == Withdrawn && !isAgentWrite(ctx) {
 			return nil
 		}
 		if b.Status != Pending {
@@ -209,12 +211,13 @@ func (s *Service) createProposal(ctx context.Context, user string, c Command) er
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
+		c.setCreatedID(row.ID)
 		return s.emit(tx, *b, c.Kind+"_requested", user, "proposal", row.ID, Pending)
 	})
 }
 func (s *Service) replyProposal(ctx context.Context, user string, c Command) error {
 	var original Proposal
-	if err := s.DB.WithContext(ctx).Where(&Proposal{ID: c.ID}).Take(&original).Error; err != nil {
+	if err := s.businessDB(ctx).Where(&Proposal{ID: c.ID}).Take(&original).Error; err != nil {
 		return notFound(err)
 	}
 	return s.bookingTransaction(ctx, original.BookingID, func(tx *gorm.DB, b *Booking) error {
@@ -229,7 +232,7 @@ func (s *Service) replyProposal(ctx context.Context, user string, c Command) err
 		if c.Accept {
 			target = Approved
 		}
-		if p.Status == target {
+		if p.Status == target && !isAgentWrite(ctx) {
 			return nil
 		}
 		if p.Status != Pending || b.Status != Confirmed {

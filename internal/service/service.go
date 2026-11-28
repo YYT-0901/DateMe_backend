@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -59,6 +60,13 @@ type Command struct {
 	Day                 string           `json:"day"`
 	Mode                string           `json:"mode"`
 	DefaultAvailability *HoursPreference `json:"defaultAvailability"`
+	createdID           *string
+}
+
+func (c Command) setCreatedID(id string) {
+	if c.createdID != nil {
+		*c.createdID = id
+	}
 }
 
 type Service struct {
@@ -76,8 +84,15 @@ func New(db *gorm.DB, c config.Config, text map[string]string) *Service {
 // InnoDB can deadlock on foreign-key checks when conflict expiry notifies a
 // third participant. Retry the entire rolled-back transaction, never one query.
 func (s *Service) transaction(ctx context.Context, fn func(*gorm.DB) error) error {
+	if tx, ok := ctx.Value(agentTxKey{}).(*gorm.DB); ok {
+		return fn(tx.Session(&gorm.Session{NewDB: true}))
+	}
+	return s.runTransaction(ctx, fn, nil)
+}
+
+func (s *Service) runTransaction(ctx context.Context, fn func(*gorm.DB) error, options *sql.TxOptions) error {
 	for attempt := 0; ; attempt++ {
-		err := s.DB.WithContext(ctx).Transaction(fn)
+		err := s.DB.WithContext(ctx).Transaction(fn, options)
 		var mysqlError *driver.MySQLError
 		if !errors.As(err, &mysqlError) || mysqlError.Number != 1213 || attempt >= 3 {
 			return err
@@ -90,6 +105,13 @@ func (s *Service) transaction(ctx context.Context, fn func(*gorm.DB) error) erro
 		case <-timer.C:
 		}
 	}
+}
+
+func (s *Service) businessDB(ctx context.Context) *gorm.DB {
+	if tx, ok := ctx.Value(agentTxKey{}).(*gorm.DB); ok {
+		return tx.Session(&gorm.Session{NewDB: true})
+	}
+	return s.DB.WithContext(ctx)
 }
 func randomToken(bytes int) string {
 	b := make([]byte, bytes)
@@ -195,6 +217,10 @@ func (s *Service) Execute(ctx context.Context, user, action string, c Command) e
 		return &Error{"unauthenticated", 401}
 	}
 	switch action {
+	case "bookings":
+		if strings.HasPrefix(c.ClientKey, "agent:") {
+			return bad("invalid_request")
+		}
 	case "friends/reply", "activities/visibility", "bookings/reply", "bookings/withdraw", "proposals/reply", "notifications/retry":
 		if c.ID == "" {
 			return bad("invalid_request")
@@ -211,6 +237,10 @@ func (s *Service) Execute(ctx context.Context, user, action string, c Command) e
 	if err := s.rateLimit(ctx, "action:"+user, 180, time.Minute, 0); err != nil {
 		return err
 	}
+	return s.execute(ctx, user, action, c)
+}
+
+func (s *Service) execute(ctx context.Context, user, action string, c Command) error {
 	switch action {
 	case "friends/invite":
 		return s.invite(ctx, user, c)
@@ -244,7 +274,7 @@ func (s *Service) Execute(ctx context.Context, user, action string, c Command) e
 		}
 		return s.savePreferences(ctx, user, c)
 	case "notifications/read":
-		q := s.DB.WithContext(ctx).Model(&Notice{}).Where(&Notice{ToID: user})
+		q := s.businessDB(ctx).Model(&Notice{}).Where(&Notice{ToID: user})
 		if !c.All {
 			q = q.Where(&Notice{ID: c.ID})
 		}

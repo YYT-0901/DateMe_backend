@@ -302,6 +302,8 @@ window.createDateMeUI = function () {
         return `<button data-action="navigate" data-id="${n.id}" class="${ui.view === n.id ? "active" : ""}">${icon(n.icon)}${n.label}</button>`;
       })
       .join("")}</nav>`;
+    const aiSettings = app.querySelector("[data-ai-settings]");
+    if (aiSettings) window.DateMeAISettings.mount(aiSettings, h);
     if (ui.view === "calendar" && ui.mode === "week") {
       const scroll = app.querySelector(".week-scroll");
       if (scroll) scroll.scrollTop = 56 * 7.5;
@@ -660,13 +662,14 @@ window.createDateMeUI = function () {
       { id: "general", label: "日程与可见性" },
       { id: "notifications", label: "通知方式" },
       { id: "account", label: "账号与登录" },
+      { id: "ai", label: "AI 接入" },
     ]
       .map(function (t) {
         return `<button class="${ui.settingsTab === t.id ? "active" : ""}" data-action="settings-tab" data-id="${t.id}">${t.label}</button>`;
       })
       .join(
         "",
-      )}</nav><section class="panel settings-section">${ui.settingsTab === "general" ? general : ui.settingsTab === "notifications" ? notifications : account}</section></div>`;
+      )}</nav><section class="panel settings-section">${ui.settingsTab === "general" ? general : ui.settingsTab === "notifications" ? notifications : ui.settingsTab === "ai" ? '<div data-ai-settings><p role="status">正在加载 AI 接入设置…</p></div>' : account}</section></div>`;
   }
   function authPage() {
     const needsCode = ui.signup || ui.authMode === "code";

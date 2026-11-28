@@ -137,7 +137,7 @@ type Proposal struct {
 type Notice struct {
 	ID        string `gorm:"primaryKey;size:32"`
 	ToID      string
-	BookingID string
+	BookingID *string
 	Title     string
 	Body      string
 	ReadAt    *time.Time

@@ -10,8 +10,10 @@ import urllib.request
 import urllib.parse
 import urllib.error
 import uuid
+from check_agent import check_agent
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUTPUT = pathlib.Path(os.environ.get('DATEME_E2E_DIR', ROOT/'.local'))
 BASE = os.environ.get('DATEME_E2E_BASE', 'http://127.0.0.1:18080').rstrip('/')
 MAIL = os.environ.get('DATEME_E2E_MAIL', 'http://127.0.0.1:8025').rstrip('/')
 PASSWORD = 'DateMe-test-passphrase-2026!'
@@ -61,14 +63,14 @@ def run():
         raise SystemExit('Set MYSQL_DATABASE to the isolated *_test database served by DATEME_E2E_BASE.')
     if urllib.parse.urlparse(BASE).hostname not in ('127.0.0.1', 'localhost'):
         raise SystemExit('E2E runs only against a local test server.')
-    (ROOT/'.local').mkdir(exist_ok=True)
+    OUTPUT.mkdir(parents=True, exist_ok=True)
     today = dt.datetime.now(dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=8))).date()
     day = today + dt.timedelta(days=4)
     week = (day - dt.timedelta(days=day.weekday())).isoformat()
     next_day = day + dt.timedelta(days=1)
     def at(date, hour): return date.isoformat() + 'T' + hour + ':00+08:00'
     users = {}
-    for key, name in [('a', '林予安'), ('b', '陈知夏'), ('g', '顾川'), ('d', '周望'), ('e', '许闻溪')]:
+    for key, name in [('a', '林予安'), ('b', '陈知夏'), ('g', '顾川'), ('d', '周望'), ('e', '许闻溪'), ('f', 'AI integration fixture')]:
         client = Client(); email = f'{key}.{TAG}@example.test'
         challenge = client.request('/api/auth/code', {'email': email, 'purpose': 'register'})
         assert 'code' not in challenge
@@ -160,8 +162,9 @@ def run():
     a.request('/api/auth/password',{'email':users['a']['email'],'password':PASSWORD})
     a.state(week)
     ok('logout revokes session and real password authentication restores same account')
+    check_agent(BASE, MAIL, users, day, week, {key: {value['code']} for key, value in users.items()}, ok)
     fixture={'base':BASE,'week':week,'day':day.isoformat(),'nextDay':next_day.isoformat(),'password':PASSWORD,'users':{key:{k:v for k,v in value.items() if k in ['id','email']} for key,value in users.items()},'booking':first,'concurrent':[c1,c2],'results':results}
-    (ROOT/'.local/live-fixtures.json').write_text(json.dumps(fixture,ensure_ascii=False,indent=2),encoding='utf-8')
+    (OUTPUT/'live-fixtures.json').write_text(json.dumps(fixture,ensure_ascii=False,indent=2),encoding='utf-8')
     print('Live API scenarios:',len(results),flush=True)
 
 if __name__=='__main__':run()
