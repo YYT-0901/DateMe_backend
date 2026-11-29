@@ -57,6 +57,7 @@ func TestFrontendBuild(t *testing.T) {
 		body         string
 	}{
 		{"GET", "/", http.StatusOK, "DateMe"},
+		{"GET", "/settings", http.StatusOK, "DateMe"},
 		{"GET", "/assets/index-abc.js", http.StatusOK, "console.log"},
 		{"GET", "/assets/", http.StatusNotFound, ""},
 		{"GET", "/assets/missing.js", http.StatusNotFound, ""},

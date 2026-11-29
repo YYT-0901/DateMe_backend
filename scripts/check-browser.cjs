@@ -340,7 +340,9 @@ async function main() {
     );
     await check("daily defaults and date overrides persist through the real UI", async function () {
       const page = await login("a");
+      const availabilitySettings = page.getByRole("button", { name: "日程与可见性", exact: true });
       await nav(page, "偏好设置");
+      await availabilitySettings.click();
       assert.equal(await page.locator('[name="defaultClosed"]').isChecked(), false);
       assert.equal(await page.locator('[name="defaultStart"]').inputValue(), "09:00");
       assert.equal(await page.locator('[name="defaultEnd"]').inputValue(), "21:00");
@@ -358,6 +360,7 @@ async function main() {
       assert.equal((await saved).status(), 200);
       await refreshed(page);
       await nav(page, "偏好设置");
+      await availabilitySettings.click();
       assert.equal(await page.locator('[name="defaultClosed"]').isChecked(), true);
       assert.equal(await page.locator('[name="defaultStart"]').inputValue(), "09:30");
       assert.equal(await page.locator('[name="defaultEnd"]').inputValue(), "21:30");
@@ -394,6 +397,7 @@ async function main() {
       assert.equal((await windows())[0].start.slice(11,16), "06:37");
       assert.equal((await windows())[0].end.slice(11,16), "16:00");
       await nav(page, "偏好设置");
+      await availabilitySettings.click();
       await page.screenshot({path:path.join(output,"availability-desktop.png"),fullPage:true});
       await page.setViewportSize({width:390,height:844});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -403,15 +407,16 @@ async function main() {
       const page = await login("f");
       await nav(page, "偏好设置");
       await page.getByRole("button", { name: "AI 接入", exact: true }).click();
-      await page.getByRole("heading", { name: "创建访问令牌" }).waitFor();
       const download = page.waitForEvent("download");
       await page.getByRole("link", { name: "下载 Skill v1.11.1" }).click();
       assert.equal((await download).suggestedFilename(), "dateme-skill-v1.11.1.zip");
-      await page.getByLabel("权限预设").selectOption("scheduling");
-      assert.equal(await page.locator('[value="bookings:write"]').isChecked(), true);
-      assert.equal(await page.locator('[value="bookings:respond"]').isChecked(), false);
-      await page.getByLabel("权限预设").selectOption("read");
-      await page.getByLabel("名称", { exact: true }).fill("Browser integration fixture");
+      await page.getByRole("button", { name: "创建访问令牌", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "创建访问令牌", exact: true });
+      await dialog.getByLabel("权限预设").selectOption("scheduling");
+      assert.equal(await dialog.locator('[value="bookings:write"]').isChecked(), true);
+      assert.equal(await dialog.locator('[value="bookings:respond"]').isChecked(), false);
+      await dialog.getByLabel("权限预设").selectOption("read");
+      await dialog.getByLabel("名称", { exact: true }).fill("Browser integration fixture");
       const mail = process.env.DATEME_E2E_MAIL || "http://127.0.0.1:8025";
       const search = mail + "/api/v1/search?query=" + encodeURIComponent("to:" + fixture.users.f.email);
       async function messages() {
@@ -420,8 +425,8 @@ async function main() {
         return (await response.json()).messages || [];
       }
       const before = new Set((await messages()).map(item => item.ID));
-      await page.getByRole("button", { name: "获取验证码", exact: true }).click();
-      await page.getByText("验证码已提交发送，请查看邮箱。").waitFor();
+      await dialog.getByRole("button", { name: "获取验证码", exact: true }).click();
+      await dialog.getByText("验证码已提交发送，请查看邮箱。").waitFor();
       let code;
       for (let attempt = 0; attempt < 40 && !code; attempt++) {
         for (const item of (await messages()).filter(item => !before.has(item.ID))) {
@@ -432,9 +437,9 @@ async function main() {
         if (!code) await new Promise(resolve => setTimeout(resolve, 250));
       }
       assert.ok(code, "token OTP reached Mailpit");
-      await page.getByLabel("邮箱验证码", { exact: true }).fill(code);
-      await page.getByRole("checkbox", { name: /令牌只显示一次/ }).check();
-      await page.getByRole("button", { name: "创建令牌", exact: true }).click();
+      await dialog.getByLabel("邮箱验证码", { exact: true }).fill(code);
+      await dialog.getByRole("checkbox", { name: /令牌只显示一次/ }).check();
+      await dialog.getByRole("button", { name: "创建令牌", exact: true }).click();
       const value = page.getByLabel("访问令牌", { exact: true });
       await value.waitFor();
       assert.equal(await value.getAttribute("type"), "password");
