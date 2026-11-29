@@ -1,6 +1,6 @@
 # 开发与验证
 
-实际完整命令见根README。首次go mod download、python scripts/init-local.py；准备MySQL和SMTP，迁移账号运行go run ./cmd/dateme -migrate，然后普通账号go run ./cmd/dateme。本机已有原生依赖，可scripts/local.ps1运行，应用8080、邮件收件箱8025。
+完整命令见 README。先在同级 DateMe_frontend 执行 npm ci 和 npm run build。后端准备 MySQL、SMTP 及 .env，以迁移账号运行 go run ./cmd/dateme -migrate，再以运行账号启动应用。
 
 scripts/dev.ps1支持install/init/migrate/preview/run/fmt/check/test/integration/build；check=格式+vet+test，build生成bin/dateme.exe。默认测试跳过数据库项；显式MYSQL_*指向独立*_test库、DATEME_MYSQL_TEST=1启用database/service集成，自动迁移仅在测试中执行。测试不读.env，结束清除OS覆盖。
 

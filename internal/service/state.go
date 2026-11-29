@@ -86,8 +86,15 @@ func (s *Service) State(ctx context.Context, session Session, week string) (map[
 			peopleDTO = append(peopleDTO, s.personDTO(u))
 		}
 		result["people"] = peopleDTO
-		var acts []Activity
-		if err := tx.Where("(owner_id IN ? OR requester_id IN ?) AND starts_at < ? AND ends_at > ?", calendarIDs, calendarIDs, end.UTC(), start.UTC()).Find(&acts).Error; err != nil {
+		var acts []struct {
+			Activity
+			RequesterName *string
+		}
+		if err := tx.Model(&Activity{}).
+			Select("activities.*, requester.name AS requester_name").
+			Joins("LEFT JOIN users AS requester ON requester.id = activities.requester_id").
+			Where("(activities.owner_id IN ? OR activities.requester_id IN ?) AND activities.starts_at < ? AND activities.ends_at > ?", calendarIDs, calendarIDs, end.UTC(), start.UTC()).
+			Find(&acts).Error; err != nil {
 			return err
 		}
 		calendars := map[string][]any{}
@@ -97,9 +104,12 @@ func (s *Service) State(ctx context.Context, session Session, week string) (map[
 		for _, a := range acts {
 			for _, user := range calendarIDs {
 				if a.OwnerID == user || a.RequesterID == user {
-					projection, err := s.activityDTO(tx, a, current.ID, user)
+					projection, err := s.activityDTO(tx, a.Activity, current.ID, user)
 					if err != nil {
 						return err
+					}
+					if projection["requester"] != nil && a.RequesterName != nil {
+						projection["requesterName"] = *a.RequesterName
 					}
 					calendars[user] = append(calendars[user], projection)
 				}

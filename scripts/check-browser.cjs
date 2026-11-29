@@ -36,20 +36,24 @@ async function login(key, mobile = false) {
   await page.goto(fixture.base);
   await page.getByLabel("邮箱", { exact: true }).fill(fixture.users[key].email);
   await page.getByLabel("密码", { exact: true }).fill(fixture.password);
-  await page.getByRole("button", { name: "进入我的日程" }).click();
-  await page.locator(".profile").waitFor({ state: "attached" });
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await page.getByRole("navigation", { name: "主导航" }).waitFor();
   return page;
 }
 async function nav(page, name) {
-  await page.locator('body:not([data-busy="true"])').waitFor();
+  await page.locator('main[aria-busy="false"]').waitFor();
+  if (name === "偏好设置") {
+    await page.getByRole("button", { name: "打开偏好设置", exact: true }).click();
+    return;
+  }
   await page
-    .locator(".nav")
-    .getByRole("button", { name: new RegExp("^" + name) })
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("link", { name: new RegExp("^" + name) })
     .click();
 }
 async function refreshed(page) {
   await page.reload();
-  await page.locator(".profile").waitFor();
+  await page.getByRole("navigation", { name: "主导航" }).waitFor();
 }
 async function state(page) {
   return page.evaluate(async function (week) {
@@ -64,6 +68,27 @@ async function fillRange(page, time) {
   await page.getByLabel("开始时间", { exact: true }).fill(time);
   await page.getByLabel("时长（小时）", { exact: true }).fill("1");
 }
+function clockTrigger(scope, label) {
+  return scope.getByRole("button", { name: new RegExp("^" + label + " ") });
+}
+async function pickAvailabilityTime(page, scope, label, time) {
+  const [hour, minute] = time.split(":");
+  await clockTrigger(scope, label).click();
+  const clock = page.getByRole("dialog", { name: label + "时钟", exact: true });
+  if (hour === "24") {
+    await clock.getByRole("button", { name: "24:00", exact: true }).click();
+    assert.equal(await clock.getByRole("button", { name: "选择分钟，当前 00" }).isDisabled(), true);
+  } else {
+    await clock.getByRole("button", { name: hour + "时", exact: true }).click();
+    const remainder = Number(minute) % 5;
+    const mark = String(Number(minute) - remainder).padStart(2, "0");
+    await clock.getByRole("button", { name: mark + "分", exact: true }).click();
+    for (let index = 0; index < remainder; index++) {
+      await clock.getByRole("button", { name: "加一分钟", exact: true }).click();
+    }
+  }
+  await clock.getByRole("button", { name: "完成", exact: true }).click();
+}
 async function commit(page, endpoint, button) {
   const response = page.waitForResponse(function (value) {
     return (
@@ -72,7 +97,7 @@ async function commit(page, endpoint, button) {
   });
   await page.getByRole("button", { name: button, exact: true }).click();
   assert.equal((await response).status(), 200, endpoint);
-  await page.locator("#dialog").waitFor({ state: "hidden" });
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
 }
 async function main() {
   assert.ok(
@@ -94,7 +119,7 @@ async function main() {
     const a = await login("a");
     const b = await login("b");
     await check(
-      "real password sessions render the approved desktop interface",
+      "real password sessions render the React desktop interface",
       async function () {
         assert.equal(await a.locator(".prototype-bar").count(), 0);
         assert.equal(
@@ -103,32 +128,31 @@ async function main() {
           }),
           0,
         );
-        assert.ok(
-          (await a.locator(".profile").innerText()).includes(
-            fixture.users.a.email,
-          ),
-        );
+        await nav(a, "偏好设置");
+        await a.getByRole("button", { name: "账号与登录" }).click();
+        await a.getByText(fixture.users.a.email, { exact: true }).waitFor();
+        await nav(a, "日程");
       },
     );
     await check(
       "friend busy projection hides private title and details in the real DOM",
       async function () {
-        await a.getByRole("button", { name: "查看陈知夏的日历" }).click();
+        await a.getByRole("button", { name: "陈知夏", exact: true }).click();
         await a.getByRole("button", { name: "下一周", exact: true }).click();
         await a
-          .locator(".calendar-event.private")
+          .locator(".calendar-event--busy")
           .filter({ hasText: "忙碌" })
           .first()
           .click();
-        const text = await a.locator("#dialog").innerText();
+        const text = await a.getByRole("dialog").innerText();
         assert.ok(!text.includes("和顾川喝茶") && !text.includes("青山茶室"));
-        await a.getByRole("button", { name: "关闭弹窗" }).click();
+        await a.getByRole("button", { name: "关闭", exact: true }).click();
       },
     );
     await check(
       "self activity persists through a page reload",
       async function () {
-        await nav(a, "我的日程");
+        await nav(a, "日程");
         await a.getByRole("button", { name: "新增活动", exact: true }).click();
         await a.getByLabel("活动名称", { exact: true }).fill("留一点时间读书");
         await fillRange(a, "09:30");
@@ -180,7 +204,7 @@ async function main() {
           .getByRole("button", { name: "查看详情" })
           .click();
         assert.ok(
-          (await a.locator("#dialog").innerText()).includes("正式版本 v1"),
+          (await a.getByRole("dialog").innerText()).includes("正式版本 v1"),
         );
       },
     );
@@ -203,7 +227,7 @@ async function main() {
           .click();
         await commit(b, "/api/proposals/reply", "同意改期");
         await refreshed(a);
-        await nav(a, "我的日程");
+        await nav(a, "日程");
         await a.getByRole("button", { name: "下一周", exact: true }).click();
         await a.locator(".calendar-event").filter({ hasText: title }).waitFor();
         assert.equal(
@@ -285,9 +309,9 @@ async function main() {
       async function () {
         await refreshed(a);
         await nav(a, "消息");
-        await a.locator(".message-card").first().waitFor();
+        await a.locator(".message-row").first().waitFor();
         assert.ok(
-          (await a.locator(".message-card").allTextContents()).some(
+          (await a.locator(".message-row").allTextContents()).some(
             function (t) {
               return t.includes("邮件已发送") || t.includes("邮件等待发送");
             },
@@ -297,12 +321,14 @@ async function main() {
           .getByRole("button", { name: "全部标为已读", exact: true })
           .click();
         await a
-          .locator(".message-card.unread")
+          .locator(".message-row--unread")
           .first()
           .waitFor({ state: "detached" });
+        await nav(a, "偏好设置");
+        await a.getByRole("button", { name: "账号与登录" }).click();
         await a.getByRole("button", { name: "退出登录", exact: true }).click();
         await a
-          .getByRole("heading", { name: "好久不见，欢迎回来。" })
+          .getByRole("heading", { name: "登录 DateMe" })
           .waitFor();
         assert.equal(
           await a.evaluate(async function () {
@@ -318,12 +344,15 @@ async function main() {
       assert.equal(await page.locator('[name="defaultClosed"]').isChecked(), false);
       assert.equal(await page.locator('[name="defaultStart"]').inputValue(), "09:00");
       assert.equal(await page.locator('[name="defaultEnd"]').inputValue(), "21:00");
-      assert.equal(await page.locator('#default-start').getAttribute('type'), await page.locator('#default-end').getAttribute('type'));
+      await clockTrigger(page, "开放开始").click();
+      const startClock = page.getByRole("dialog", { name: "开放开始时钟", exact: true });
+      assert.equal(await startClock.getByRole("button", { name: "24:00", exact: true }).count(), 0);
+      await startClock.getByRole("button", { name: "完成", exact: true }).click();
       await page.locator('[name="defaultClosed"]').check();
-      assert.equal(await page.locator('[name="defaultStart"]').isEnabled(), true);
-      assert.equal(await page.locator('[name="defaultEnd"]').isEnabled(), true);
-      await page.locator('[name="defaultStart"]').fill("09:30");
-      await page.locator('[name="defaultEnd"]').fill("21:30");
+      assert.equal(await clockTrigger(page, "开放开始").isEnabled(), true);
+      assert.equal(await clockTrigger(page, "开放结束").isEnabled(), true);
+      await pickAvailabilityTime(page, page, "开放开始", "09:30");
+      await pickAvailabilityTime(page, page, "开放结束", "21:30");
       const saved = page.waitForResponse(r => r.url().endsWith("/api/preferences") && r.request().method() === "POST");
       await page.locator('#settings-form button[type="submit"]').click();
       assert.equal((await saved).status(), 200);
@@ -332,7 +361,7 @@ async function main() {
       assert.equal(await page.locator('[name="defaultClosed"]').isChecked(), true);
       assert.equal(await page.locator('[name="defaultStart"]').inputValue(), "09:30");
       assert.equal(await page.locator('[name="defaultEnd"]').inputValue(), "21:30");
-      assert.equal(await page.locator('[name="defaultStart"]').isEnabled(), true);
+      assert.equal(await page.getByRole("button", { name: "开放开始 09:30", exact: true }).isEnabled(), true);
       await page.locator('[name="defaultClosed"]').uncheck();
       const reopened = page.waitForResponse(r => r.url().endsWith("/api/preferences") && r.request().method() === "POST");
       await page.locator('#settings-form button[type="submit"]').click();
@@ -344,16 +373,16 @@ async function main() {
           return s.availability.filter(w => w.owner === owner && w.start.startsWith(day));
         }, {day, owner: fixture.users.a.id});
       }
-      await nav(page, "我的日程");
+      await nav(page, "日程");
       async function override(mode, start, end) {
         await page.getByRole("button", {name:"开放时间",exact:true}).click();
-        await page.locator('#open-day').fill(day);
-        await page.locator('#open-day').dispatchEvent("change");
-        assert.equal(await page.locator('#open-mode').count(), 0);
+        const dialog = page.getByRole("dialog", { name: "开放时间", exact: true });
+        await dialog.locator('[name="day"]').fill(day);
+        assert.equal(await dialog.locator('[name="mode"]').count(), 0);
         await page.locator('[name="dayClosed"]').setChecked(mode === "closed");
         if (mode === "custom") {
-          await page.locator('#open-start').fill(start);
-          await page.locator('#open-end').fill(end);
+          await pickAvailabilityTime(page, dialog, "开放开始", start);
+          await pickAvailabilityTime(page, dialog, "开放结束", end);
           await page.screenshot({path:path.join(output,"availability-date.png"),fullPage:true});
         }
         await commit(page, "/api/availability", "保存当天设置");
@@ -361,9 +390,9 @@ async function main() {
       assert.equal((await windows())[0].start.slice(11,16), "01:30");
       await override("closed");
       assert.deepEqual(await windows(), []);
-      await override("custom", "14:30", "16:30");
-      assert.equal((await windows())[0].start.slice(11,16), "06:30");
-      assert.equal((await windows())[0].end.slice(11,16), "08:30");
+      await override("custom", "14:37", "24:00");
+      assert.equal((await windows())[0].start.slice(11,16), "06:37");
+      assert.equal((await windows())[0].end.slice(11,16), "16:00");
       await nav(page, "偏好设置");
       await page.screenshot({path:path.join(output,"availability-desktop.png"),fullPage:true});
       await page.setViewportSize({width:390,height:844});
@@ -378,10 +407,10 @@ async function main() {
       const download = page.waitForEvent("download");
       await page.getByRole("link", { name: "下载 Skill v1.11.1" }).click();
       assert.equal((await download).suggestedFilename(), "dateme-skill-v1.11.1.zip");
-      await page.selectOption("#ai-preset", "scheduling");
+      await page.getByLabel("权限预设").selectOption("scheduling");
       assert.equal(await page.locator('[value="bookings:write"]').isChecked(), true);
       assert.equal(await page.locator('[value="bookings:respond"]').isChecked(), false);
-      await page.selectOption("#ai-preset", "read");
+      await page.getByLabel("权限预设").selectOption("read");
       await page.getByLabel("名称", { exact: true }).fill("Browser integration fixture");
       const mail = process.env.DATEME_E2E_MAIL || "http://127.0.0.1:8025";
       const search = mail + "/api/v1/search?query=" + encodeURIComponent("to:" + fixture.users.f.email);
@@ -406,7 +435,7 @@ async function main() {
       await page.getByLabel("邮箱验证码", { exact: true }).fill(code);
       await page.getByRole("checkbox", { name: /令牌只显示一次/ }).check();
       await page.getByRole("button", { name: "创建令牌", exact: true }).click();
-      const value = page.locator("#ai-secret-value");
+      const value = page.getByLabel("访问令牌", { exact: true });
       await value.waitFor();
       assert.equal(await value.getAttribute("type"), "password");
       const secret = await value.inputValue();
@@ -416,14 +445,14 @@ async function main() {
       assert.equal(capabilities.status(), 200);
       assert.ok((await capabilities.json()).data.scopes.includes("calendar:read"));
       await page.getByRole("button", { name: "关闭", exact: true }).click();
-      assert.equal(await value.inputValue(), "");
+      await value.waitFor({ state: "detached" });
       await page.getByRole("button", { name: "最近操作", exact: true }).click();
       await page.getByText("/api/v1/me", { exact: false }).waitFor();
       await page.setViewportSize({ width: 390, height: 844 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await page.screenshot({ path: path.join(output, "ai-settings-mobile.png"), fullPage: true });
-      page.once("dialog", dialog => dialog.accept());
       await page.getByRole("button", { name: "撤销令牌", exact: true }).click();
+      await page.getByRole("button", { name: "确认撤销", exact: true }).click();
       await page.locator(".ai-token").getByText("已撤销", { exact: true }).waitFor();
       const revoked = await page.request.get(fixture.base + "/api/v1/me", { headers: header });
       assert.equal(revoked.status(), 401);
@@ -432,7 +461,7 @@ async function main() {
       await nav(page, "偏好设置");
       await page.getByRole("button", { name: "AI 接入", exact: true }).click();
       await page.locator(".ai-token").getByText("已撤销", { exact: true }).waitFor();
-      assert.equal(await page.locator("#ai-secret-value").inputValue(), "");
+      assert.equal(await value.count(), 0);
     });
     assert.deepEqual(errors, [], "browser page errors");
   } catch (error) {

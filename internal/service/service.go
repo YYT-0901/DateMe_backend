@@ -221,7 +221,7 @@ func (s *Service) Execute(ctx context.Context, user, action string, c Command) e
 		if strings.HasPrefix(c.ClientKey, "agent:") {
 			return bad("invalid_request")
 		}
-	case "friends/reply", "activities/visibility", "bookings/reply", "bookings/withdraw", "proposals/reply", "notifications/retry":
+	case "friends/reply", "activities/update", "activities/delete", "activities/visibility", "bookings/reply", "bookings/withdraw", "proposals/reply", "notifications/retry":
 		if c.ID == "" {
 			return bad("invalid_request")
 		}
@@ -248,6 +248,10 @@ func (s *Service) execute(ctx context.Context, user, action string, c Command) e
 		return s.replyInvite(ctx, user, c)
 	case "activities":
 		return s.createActivity(ctx, user, c)
+	case "activities/update":
+		return s.updateActivity(ctx, user, c)
+	case "activities/delete":
+		return s.deleteActivity(ctx, user, c.ID)
 	case "activities/visibility":
 		return s.visibility(ctx, user, c)
 	case "availability":

@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 )
 
-// Files keeps the UI and its copy available in the standalone binary.
+// Files contains the notification catalog and the downloadable Agent Skill.
 //
-//go:embed templates/*.html static/*.css static/*.js messages/*.json messages/*.js skill
+//go:embed messages/*.json skill
 var Files embed.FS
 
 func Catalog() (map[string]string, error) {

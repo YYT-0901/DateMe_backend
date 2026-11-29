@@ -10,12 +10,10 @@
 | internal/service/booking.go、notification.go | 预约/提案/版本、消息/SMTP/到期 |
 | internal/service/integration_test.go | 真实MySQL业务与并发回归 |
 | internal/httpserver/ | 页面路由、API、鉴权与CSRF边界 |
-| web/templates/app.html | 正式HTML入口 |
-| web/static/{app.css,model.js,api.js,app.js} | 确认原型的样式、日期、请求及初始化 |
-| web/messages/{ui-zh-CN.js,zh-CN.json} | 中文UI渲染控制、后端邮件/通知文案 |
+| 同级 DateMe_frontend/src/ | React 组件、业务界面、类型化 API 与设计令牌 |
+| web/messages/zh-CN.json、web/skill/ | 服务端邮件和通知文案、Agent Skill 源文件 |
 | migrations/ | 显式SQL、schema执行器 |
 | scripts/、Makefile、compose.yaml | 运行、检查、原生依赖/可选容器、联调 |
 | docs/、.agents/、.memories/、.tasks/ | 需求/ADR/协作/知识/证据 |
-| prototypes/ | 保留的虚拟评审材料，不由应用加载 |
 
-.local/和bin/忽略，不作源码依赖；正式新机器按README准备MySQL/SMTP和.env，前端无需Node构建。
+.local/ 和 bin/ 忽略。新环境按 README 准备 MySQL/SMTP 和 .env，使用 Node 构建前端，再由 Go 托管 dist/。

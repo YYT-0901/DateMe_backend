@@ -2,7 +2,7 @@
 
 2026-11-26，需求 v0.4。源码为准，关键取舍见 ADR-0002，验证见 `.tasks/implementation.md`。
 
-`cmd/dateme → config/database/migrations → service → httpserver → web`。标准 HTTP 单体，静态 HTML 入口与原生 JS；状态及权限在服务器维护，MySQL 是业务事实源。模板、JS、CSS、文案、tzdata 随二进制嵌入，无业务 localStorage、固定验证码或演示身份。
+`cmd/dateme → config/database/migrations → service → httpserver`。Go 提供 API，同源托管同级 `DateMe_frontend` 的 React 构建。状态及权限在服务器维护，MySQL 是业务事实源。通知文案、Agent Skill 与 tzdata 随 Go 二进制嵌入。见 [ADR-0004](decisions/0004-react-frontend.md)。
 
 ## 模块与数据
 
@@ -34,7 +34,7 @@ same owner row used by booking transactions. No future rows are generated.
 ## 核心不变量
 
 - 好友关系仅接受后建立、双向且不传递；活动详情授权不能代替好友关系。
-- 日历无详情权只返回 busy/公开名称与起止；私有字段和另一参与者不发送。主人与该预约人必需详情权不可撤销；只有主人可改授权成员。
+- 日历无详情权只返回 busy/公开名称与起止；私有字段和另一参与者不发送。网页日历的已授权预约活动内提供预约人显示名，预约人不需要是查看者的好友。主人与该预约人必需详情权不可撤销；只有主人可改授权成员。
 - 待确认无占用；确认/批准改期锁双方用户保护行、再查双方全部角色占用，区间 `[start,end)`，确认后使冲突待确认失效。原子写正式版本、占用、历史消息和发件任务。
 - MySQL 外键死锁1213有界重试整个事务。并发测试覆盖同一用户在两次预约中分别作为主人/预约人。
 - 改期提案单独持久化，一次一条，基于当前版本；批准重新验冲突后追加 previous_id 版本链。取消提案不释放时间，批准且尚未开始才释放，预约和版本历史保留。
@@ -45,20 +45,21 @@ same owner row used by booking transactions. No future rows are generated.
 
 | 方法/路径 | 作用 |
 | --- | --- |
-| GET /、/static/…、/messages/ui-zh-CN.js | 页面与嵌入资源 |
+| GET /、/assets/… | React 页面与编译后的静态资源 |
 | GET /healthz、/readyz | 存活、真实MySQL就绪 |
 | POST /api/auth/code | 用途绑定的邮箱发码，只回challenge，不回验证码 |
 | POST /api/auth/register、password、verify、logout | 注册、两种登录、退出（完整路径均为/api/auth/…） |
 | GET /api/state?week=YYYY-MM-DD | 本人/好友该周日历和本人相关业务状态，服务器裁剪字段 |
 | GET /api/bookings/{id} | 仅参与者的正式预约/版本详情 |
 | POST /api/friends/invite、/api/friends/reply | 邀请与受邀者确认/拒绝 |
-| POST /api/activities、/api/activities/visibility | 创建自建活动、主人修改逐活动权限/公开名 |
+| POST /api/activities、/api/activities/update、/api/activities/delete | 创建自建活动，主人编辑或删除尚未开始的自建活动 |
+| POST /api/activities/visibility | 主人修改逐活动权限/公开名 |
 | POST /api/availability、/api/preferences | Date override (`day`, `mode`: inherit/custom/closed, local `start`/`end`); timezone, visibility and optional `defaultAvailability` (enabled/start/end) |
 | POST /api/bookings、/api/bookings/reply、/api/bookings/withdraw | 创建请求、主人处理、预约人撤回 |
 | POST /api/proposals、/api/proposals/reply | 发起与另一方审批改期/取消 |
 | POST /api/notifications/read、/api/notifications/retry | 本人已读/本人失败邮件重试 |
 
-请求字段在 `service.Command`、实际调用在 `web/messages/ui-zh-CN.js`。登录后写入必须带 X-CSRF-Token；浏览器Cookie为HttpOnly。错误只返回机器码，由前端集中本地化。输入32KiB上限，未知字段拒绝。
+请求字段在 `service.Command`，前端通过同级 `DateMe_frontend/src/api/client.ts` 调用功能接口。登录后写入必须带 X-CSRF-Token；浏览器 Cookie 为 HttpOnly。错误只返回机器码，由前端集中本地化。输入 32 KiB 上限，未知字段拒绝。
 
 日历按周查，预约/提案历史目前全量返回本人相关记录，通知最新200条；首版未做分页、大规模性能验收或保留清理。扩展用户规模前需要分页/监控与恢复设计，不能将当前测试视为生产容量承诺。
 

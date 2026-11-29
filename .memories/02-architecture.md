@@ -2,7 +2,7 @@
 
 正式详细入口 `docs/architecture.md`、`docs/decisions/0002-application-implementation.md`。
 
-cmd/dateme装配config/database/migrations/service/httpserver；业务采用internal/service按文件分职责，避免循环包与空抽象；web静态HTML加载真实API，不使用SPA构建或跨域服务。migrations/0001_initial.sql含14张业务表及schema版本执行器，正常启动不改表。
+cmd/dateme 装配 config/database/migrations/service/httpserver。业务采用 internal/service 按文件分职责。React 构建产物通过 Go 同源加载 API，开发时由 Vite 代理。migrations/0001_initial.sql 含初始业务表及 schema 版本执行器，正常启动不改表。
 
 确认/改期锁排序后的双方用户行、校验全部角色占用，原子写正式版本/占用/冲突失效/双方Notice+MailTask。MySQL1213整事务最多额外重试3次；实际并发复现与回归见service/integration_test.go。
 

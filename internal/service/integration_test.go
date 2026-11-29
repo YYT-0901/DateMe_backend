@@ -253,11 +253,101 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("self activity edit and deletion", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		owner, friend := f.u[1].ID, f.u[2].ID
+		create := f.command(1, "09:30")
+		create.PublishName, create.PublicName, create.DetailUsers = true, "Fixture public name", []string{friend}
+		must(t, f.s.Execute(ctx, owner, "activities", create))
+		var activity Activity
+		must(t, db.Take(&activity, &Activity{OwnerID: owner}).Error)
+
+		booking := f.book(1, 0, "11:30")
+		must(t, f.s.replyBooking(ctx, booking.OwnerID, Command{ID: booking.ID, Accept: true}))
+		var bookedActivity Activity
+		must(t, db.Take(&bookedActivity, &Activity{BookingID: &booking.ID}).Error)
+
+		edit := create
+		edit.ID, edit.Title, edit.Place, edit.Notes = activity.ID, "Updated fixture activity", "", ""
+		wantCode(t, f.s.Execute(ctx, friend, "activities/update", edit), "not_found")
+		wantCode(t, f.s.Execute(ctx, friend, "activities/delete", edit), "not_found")
+		edit.ID = bookedActivity.ID
+		wantCode(t, f.s.Execute(ctx, booking.OwnerID, "activities/update", edit), "not_found")
+		wantCode(t, f.s.Execute(ctx, booking.OwnerID, "activities/delete", edit), "not_found")
+
+		edit.ID = activity.ID
+		must(t, f.s.Execute(ctx, owner, "activities/update", edit))
+		conflict := f.command(1, "11:30")
+		conflict.ID = activity.ID
+		wantCode(t, f.s.Execute(ctx, owner, "activities/update", conflict), "time_conflict")
+		moved := f.command(1, "13:30")
+		edit.Start, edit.End = moved.Start, moved.End
+		must(t, f.s.Execute(ctx, owner, "activities/update", edit))
+		var updated Activity
+		must(t, db.Take(&updated, &Activity{ID: activity.ID}).Error)
+		if updated.Title != edit.Title || updated.Place != "" || updated.Notes != "" ||
+			instant(updated.StartsAt) != edit.Start || !updated.PublishName || updated.PublicName != create.PublicName {
+			t.Fatal("edit did not update activity details and preserve publication")
+		}
+		var grant ActivityGrant
+		must(t, db.Take(&grant, &ActivityGrant{ActivityID: activity.ID, UserID: friend}).Error)
+
+		now := f.s.Now
+		f.s.Now = func() time.Time { return updated.StartsAt }
+		wantCode(t, f.s.Execute(ctx, owner, "activities/update", edit), "activity_started")
+		wantCode(t, f.s.Execute(ctx, owner, "activities/delete", edit), "activity_started")
+		f.s.Now = now
+
+		must(t, f.s.Execute(ctx, owner, "activities/delete", edit))
+		wantCode(t, f.s.Execute(ctx, owner, "activities/delete", edit), "not_found")
+		var grants int64
+		must(t, db.Model(&ActivityGrant{}).Where(&ActivityGrant{ActivityID: activity.ID}).Count(&grants).Error)
+		busy, err := occupied(db, []string{owner}, updated.StartsAt, updated.EndsAt, "")
+		must(t, err)
+		if grants != 0 || busy || f.reload(booking).Status != Confirmed {
+			t.Fatal("delete must remove grants, release occupancy and preserve the confirmed booking")
+		}
+	})
+
 	t.Run("private projection and mandatory participant access", func(t *testing.T) {
 		f := newFixture(t, db, c, catalog)
+		requester, grantee := f.u[0], f.u[2]
+		requester.Name = "Fixture requester"
+		must(t, db.Model(&User{ID: requester.ID}).Update("name", requester.Name).Error)
+		userA, userB := canonical(requester.ID, grantee.ID)
+		must(t, db.Delete(&Friendship{UserA: userA, UserB: userB}).Error)
 		b := f.book(0, 1, "09:30")
 		must(t, f.s.replyBooking(ctx, b.OwnerID, Command{ID: b.ID, Accept: true}))
-		must(t, f.s.visibility(ctx, b.OwnerID, Command{ID: "activity-" + b.ID, DetailUsers: []string{f.u[2].ID}}))
+		must(t, f.s.visibility(ctx, b.OwnerID, Command{ID: "activity-" + b.ID, DetailUsers: []string{grantee.ID}}))
+		calendar := func(viewer string) (map[string]any, []any) {
+			t.Helper()
+			snapshot, err := f.s.State(ctx, Session{UserID: viewer}, "2030-06-03")
+			must(t, err)
+			activities := snapshot["calendars"].(map[string][]any)[b.OwnerID]
+			if len(activities) != 1 {
+				t.Fatalf("expected one calendar activity, got %d", len(activities))
+			}
+			return activities[0].(map[string]any), snapshot["people"].([]any)
+		}
+		for _, viewer := range []User{f.u[1], requester, grantee} {
+			item, people := calendar(viewer.ID)
+			if item["requesterName"] != requester.Name {
+				t.Fatal("readable booking activity is missing the requester name")
+			}
+			if viewer.ID == grantee.ID {
+				for _, p := range people {
+					if p.(map[string]any)["id"] == requester.ID {
+						t.Fatal("activity grant exposed the requester profile")
+					}
+				}
+			}
+		}
+		_, err := f.s.BookingDetail(ctx, grantee.ID, b.ID)
+		wantCode(t, err, "forbidden")
+		item, _ := calendar(f.u[3].ID)
+		if _, ok := item["requesterName"]; ok {
+			t.Fatal("busy calendar projection contains the requester name")
+		}
 		var a Activity
 		must(t, db.Where("booking_id = ?", b.ID).Take(&a).Error)
 		hidden, err := f.s.activityDTO(db, a, f.u[3].ID, b.RequesterID)
@@ -277,6 +367,10 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		}
 		must(t, f.s.visibility(ctx, b.OwnerID, Command{ID: "activity-" + b.ID, PublishName: true}))
 		must(t, db.Where(&Activity{ID: a.ID}).Take(&a).Error)
+		item, _ = calendar(grantee.ID)
+		if _, ok := item["requesterName"]; ok {
+			t.Fatal("name-only projection contains the requester name after grant removal")
+		}
 		shared, err := f.s.activityDTO(db, a, b.RequesterID, b.RequesterID)
 		must(t, err)
 		if shared["notes"] != b.Notes {

@@ -2,14 +2,28 @@
 
 给熟人留出见面时间。已按确认的 HTML 原型实现真实应用：邮箱密码/验证码登录、好友邀请确认、个人与好友日历、活动权限、开放时间、双方预约、改期版本链、取消审批、站内消息及 SMTP 发件箱。
 
-Go 1.26.11 + 标准 HTTP/HTML/原生 JavaScript，MySQL 8.4 LTS + GORM 1.31.2。页面资源嵌入二进制，运行不需要 Node。真实运行截图：[桌面](docs/screenshots/app-desktop.png)、[手机](docs/screenshots/app-mobile.png)（合成测试账号）。设计依据见 [ADR-0001](docs/decisions/0001-tech-stack.md)、[ADR-0002](docs/decisions/0002-application-implementation.md)。
+后端使用 Go 1.26.11 标准 HTTP、MySQL 8.4 LTS 和 GORM 1.31.2。React + TypeScript + Vite 前端位于独立仓库 [DateMe_frontend](https://github.com/YYT-0901/DateMe_frontend)，构建产物由 Go 同源托管。前端构建需要 Node，Go 运行时读取生成的静态文件。见 [ADR-0004](docs/decisions/0004-react-frontend.md)。
+
+## 构建前端
+
+在后端目录运行以下命令。前端开发模式、端口配置与目录说明见同级 `DateMe_frontend/README.md`。
+
+```powershell
+# Run the clone command once if the sibling checkout is missing.
+# git clone https://github.com/YYT-0901/DateMe_frontend.git ../DateMe_frontend
+Push-Location ../DateMe_frontend
+npm ci
+npm run build
+Pop-Location
+```
+
+从后端目录启动时自动使用同级前端的 `dist/`。部署时可指定 `-frontend <path-to-dist>`。替换构建产物后重启 Go。
 
 ## 在这台机器启动
 
-本机已经准备好 `.env`、独立 MySQL（13316）、业务表和 Mailpit。保留现有配置，在项目目录运行：
+如果本机已准备好 `.env`、独立 MySQL（13316）、业务表和 Mailpit，可保留现有配置，在后端目录运行：
 
 ```powershell
-Set-Location C:\Users\v_fytyou-PF6FMJYB\me\project\DateMe
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local.ps1
 ```
 
@@ -111,9 +125,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 integration
 | [docs/requirements/open-questions.md](docs/requirements/open-questions.md) | 仍待明确的业务及外部接入 |
 | [docs/architecture.md](docs/architecture.md) | 已实现架构、数据与 API |
 | cmd/dateme/、internal/service/、internal/httpserver/ | 装配、业务事务、HTTP |
-| web/templates/、web/static/、web/messages/ | 原型效果、真实请求与集中中文文案 |
+| 同级 `DateMe_frontend`、`web/` | React 界面、服务端通知文案与内置 Agent Skill |
 | migrations/、scripts/ | 显式建表、运行及验证入口 |
 | [.tasks/implementation.md](.tasks/implementation.md) | 本轮实际验证与限制 |
-| [prototypes/DateMe-v0.3.html](prototypes/DateMe-v0.3.html) | 已确认的历史评审原型，仍为独立虚拟模拟 |
+| [历史评审原型](https://github.com/YYT-0901/DateMe/tree/d484b95074e397687ce61f8fffe53170e8cfc3df/prototypes) | Git 历史保留的独立虚拟模拟 |
 
-首版尚不提供密码找回、好友解除、自建活动删除、待确认预约编辑、数据清理与账号删除。数据保留和备份政策待定，公网邮件/部署/恢复验收未完成；这些不影响已实现的本机预约闭环。
+首版尚不提供密码找回、好友解除、待确认预约编辑、数据清理与账号删除。数据保留和备份政策待定，公网邮件/部署/恢复验收未完成；这些不影响已实现的本机预约闭环。

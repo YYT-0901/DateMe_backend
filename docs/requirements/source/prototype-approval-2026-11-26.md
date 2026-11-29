@@ -2,7 +2,7 @@
 
 2026-11-26 用户原话：「这个原型我很满意 就按照这个原型的效果实现」。
 
-对应评审材料：`prototypes/DateMe-v0.3.html`，SHA-256 `c264aee4e28b662590918d190911182a587d0be07f2c02bb9c00cb182cafd684`。
+对应评审材料：[Git 历史中的 DateMe-v0.3.html](https://github.com/YYT-0901/DateMe/blob/d484b95074e397687ce61f8fffe53170e8cfc3df/prototypes/DateMe-v0.3.html)，SHA-256 `c264aee4e28b662590918d190911182a587d0be07f2c02bb9c00cb182cafd684`。
 
 这是将已展示原型转为真实工程的授权，替换此前“一次性初始化、不展开业务”的任务范围；U1～U9/R1～R3 的明确约束仍优先。没有把演示账号、固定验证码、演示时钟、本地浏览器存储或反馈工具作为正式业务要求。
 

@@ -1,6 +1,6 @@
 # DateMe 项目知识索引
 
-状态：已按用户确认的HTML原型实现可运行的本地真实应用。需求v0.4，正式业务位于internal/service/、internal/httpserver/api.go、web/，MySQL显式迁移。实际验证与未验证项见 `.tasks/implementation.md`，不再把业务写成“待开始”。
+状态：需求 v0.4，正式业务位于 internal/service/ 与 internal/httpserver/，前端位于同级 DateMe_frontend，MySQL 显式迁移。React 迁移见 `.tasks/react-frontend.md`，原业务验收见 `.tasks/implementation.md`。
 
 | 文件 | 读取时机 |
 | --- | --- |
@@ -13,4 +13,4 @@
 | 07-external-integrations.md | SMTP/工具/部署的真实连接状态 |
 | 08-dev-conventions.md | 规则与技能 |
 
-长期事实附代码或需求依据；重要变更后更新相关知识，过程放.tasks/、取舍放docs/decisions/。历史原型在prototypes/，不作为正式后端，不再读取模板或重复初始化。
+长期事实附代码或需求依据；重要变更后更新相关知识，过程放.tasks/、取舍放docs/decisions/。历史原型保留在 Git 历史中。

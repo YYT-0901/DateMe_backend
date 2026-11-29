@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestReadiness(t *testing.T) {
@@ -26,7 +27,7 @@ func TestReadiness(t *testing.T) {
 		}, 503, "database_unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, err := New(tc.ping)
+			h, err := New(tc.ping, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -42,8 +43,11 @@ func TestReadiness(t *testing.T) {
 	}
 }
 
-func TestEmbeddedWebsite(t *testing.T) {
-	h, err := New(nil)
+func TestFrontendBuild(t *testing.T) {
+	h, err := New(nil, nil, fstest.MapFS{
+		"index.html":          {Data: []byte("<!doctype html><title>DateMe</title>")},
+		"assets/index-abc.js": {Data: []byte("console.log('DateMe')")},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +57,10 @@ func TestEmbeddedWebsite(t *testing.T) {
 		body         string
 	}{
 		{"GET", "/", http.StatusOK, "DateMe"},
-		{"GET", "/static/app.css", http.StatusOK, "@media"},
+		{"GET", "/assets/index-abc.js", http.StatusOK, "console.log"},
+		{"GET", "/assets/", http.StatusNotFound, ""},
+		{"GET", "/assets/missing.js", http.StatusNotFound, ""},
+		{"GET", "/api/state", http.StatusUnauthorized, "unauthenticated"},
 		{"GET", "/healthz", http.StatusOK, "alive"},
 		{"GET", "/not-found", http.StatusNotFound, ""},
 		{"POST", "/", http.StatusMethodNotAllowed, ""},
@@ -66,5 +73,20 @@ func TestEmbeddedWebsite(t *testing.T) {
 		if w.Header().Get("Content-Security-Policy") == "" {
 			t.Error("missing content policy")
 		}
+	}
+}
+
+func TestFrontendDisabled(t *testing.T) {
+	h, err := New(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "frontend_not_configured") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+	if _, err := New(nil, nil, fstest.MapFS{}); err == nil {
+		t.Fatal("accepted frontend build missing index.html")
 	}
 }

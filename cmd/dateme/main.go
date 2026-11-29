@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -31,7 +34,8 @@ func main() {
 }
 
 func run() error {
-	preview := flag.Bool("preview", false, "run UI on loopback without MySQL; readiness remains unavailable")
+	preview := flag.Bool("preview", false, "run on loopback without MySQL; readiness remains unavailable")
+	frontendDir := flag.String("frontend", "", "React build directory; defaults to ../DateMe_frontend/dist when present")
 	migrate := flag.Bool("migrate", false, "apply explicit versioned schema using a migration account, then exit")
 	flag.Parse()
 	if *preview && *migrate {
@@ -87,7 +91,19 @@ func run() error {
 			}
 		}()
 	}
-	handler, err := httpserver.New(ping, application)
+	path := *frontendDir
+	if path == "" {
+		path = filepath.Join("..", "DateMe_frontend", "dist")
+	}
+	var frontend fs.FS
+	root, err := os.OpenRoot(path)
+	if err == nil {
+		defer root.Close()
+		frontend = root.FS()
+	} else if *frontendDir != "" || !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("open frontend build: %w", err)
+	}
+	handler, err := httpserver.New(ping, application, frontend)
 	if err != nil {
 		return err
 	}

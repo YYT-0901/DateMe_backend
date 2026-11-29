@@ -34,3 +34,26 @@
 - 使用任务专用临时容器`dateme-hours-test-1127`、`dateme-hours-mail-1127`，测试服务端口18086。
   完成后停止测试进程及容器，移除临时合成数据；没有修改用户正在使用的数据库或服务进程。
 - `git diff --check`通过。本轮不新增迁移，已有迁移0002仍为运行前提。
+
+## 2026-11-29 · React time picker
+
+Both REQ-003 forms now share the 24-hour hour-and-minute picker in
+`DateMe_frontend/src/components/ui.tsx`. The end hour alone offers 24
+and submits `24:00`. The payload and availability rules are unchanged.
+
+Frontend build and backend checks passed. An isolated browser fixture
+covered keyboard selection, saving and reloading paused defaults, and
+the date override payload `14:37–24:00` at 375 px. The existing live
+browser scenario was updated for the new controls. Live persistence was
+outside the fixture check.
+
+The user clarified that both forms should use an analog clock face. The shared
+React picker now uses two hour rings, a minute dial with single-minute
+adjustment, and a separate end-of-day option. Browser fixture coverage includes
+keyboard focus, Escape closing the picker inside the date dialog, and reopening
+a saved 14:37–24:00 date override at 375 px.
+
+Both clock controls now open a compact modal outside the form layout.
+Browser fixture checks verified stable form geometry on desktop and at
+375 px, focus returning to the clock trigger, and Escape dismissing only
+the clock when opened from the calendar availability dialog.
