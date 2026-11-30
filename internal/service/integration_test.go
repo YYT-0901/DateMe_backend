@@ -161,6 +161,62 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		testAgentTokens(t, newFixture(t, db, c, catalog))
 	})
 	ctx := context.Background()
+	t.Run("page resources are minimal and calendars are selected explicitly", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		viewer, target := f.u[0].ID, f.u[1].ID
+		home, err := f.s.Home(ctx, Session{UserID: viewer, CSRF: "fixture-csrf"})
+		must(t, err)
+		for _, key := range []string{"bookings", "proposals", "invitations", "notifications", "calendars", "availability", "preferences"} {
+			if _, exists := home[key]; exists {
+				t.Fatalf("home response contains page data %s", key)
+			}
+		}
+		members := home["members"].([]any)
+		if len(members) != len(f.u) {
+			t.Fatalf("expected %d calendar members, got %d", len(f.u), len(members))
+		}
+		for _, value := range members {
+			member := value.(map[string]any)
+			if len(member) != 2 || member["id"] == nil || member["name"] == nil {
+				t.Fatalf("home member is not name-only: %#v", member)
+			}
+		}
+
+		calendar, err := f.s.Calendar(ctx, viewer, target, "2030-06-03")
+		must(t, err)
+		if calendar["owner"] != target {
+			t.Fatal("calendar returned the wrong selected member")
+		}
+		for _, key := range []string{"members", "bookings", "notifications", "preferences"} {
+			if _, exists := calendar[key]; exists {
+				t.Fatalf("friend calendar contains unrelated data %s", key)
+			}
+		}
+
+		booking := f.book(0, 1, "09:30")
+		page, err := f.s.Bookings(ctx, viewer)
+		must(t, err)
+		var summary map[string]any
+		for _, value := range page["bookings"].([]any) {
+			candidate := value.(map[string]any)
+			if candidate["id"] == booking.ID {
+				summary = candidate
+			}
+		}
+		if summary == nil {
+			t.Fatal("booking summary missing")
+		}
+		for _, key := range []string{"notes", "versions", "detailUsers", "publicName"} {
+			if _, exists := summary[key]; exists {
+				t.Fatalf("booking list contains detail field %s", key)
+			}
+		}
+
+		a, b := canonical(viewer, target)
+		must(t, db.Delete(&Friendship{UserA: a, UserB: b}).Error)
+		_, err = f.s.Calendar(ctx, viewer, target, "2030-06-03")
+		wantCode(t, err, "not_found")
+	})
 
 	t.Run("daily defaults date replacement closure and booking revalidation", func(t *testing.T) {
 		f := newFixture(t, db, c, catalog)
@@ -171,9 +227,9 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		must(t, f.s.Execute(ctx, owner, "preferences", Command{Timezone: "Asia/Shanghai", Visibility: "private", DefaultAvailability: &HoursPreference{Enabled: true, Start: "09:00", End: "21:00"}}))
 		must(t, f.s.createBooking(ctx, f.u[0].ID, cmd))
 		must(t, f.s.Execute(ctx, owner, "preferences", Command{Timezone: "Asia/Shanghai", Visibility: "private", DefaultAvailability: &HoursPreference{Enabled: false, Start: "09:30", End: "21:30"}}))
-		closedState, err := f.s.State(ctx, Session{UserID: owner}, "2030-06-03")
+		closedState, err := f.s.Calendar(ctx, owner, owner, "2030-06-03")
 		must(t, err)
-		closedHours := closedState["preferences"].(map[string]any)[owner].(map[string]any)["defaultAvailability"].(HoursPreference)
+		closedHours := closedState["preferences"].(map[string]any)["defaultAvailability"].(HoursPreference)
 		if closedHours.Enabled || closedHours.Start != "09:30" || closedHours.End != "21:30" {
 			t.Fatalf("closed preference lost editable hours: %+v", closedHours)
 		}
@@ -193,12 +249,12 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		if f.reload(booking).Status != Confirmed {
 			t.Fatal("closure changed existing booking")
 		}
-		state, err := f.s.State(ctx, Session{UserID: owner}, "2030-06-03")
+		state, err := f.s.Calendar(ctx, owner, owner, "2030-06-03")
 		must(t, err)
 		for _, v := range state["availability"].([]any) {
 			w := v.(map[string]any)
-			if w["owner"] == owner && strings.HasPrefix(w["start"].(string), "2030-06-03") {
-				t.Fatal("closed day still open in state")
+			if strings.HasPrefix(w["start"].(string), "2030-06-03") {
+				t.Fatal("closed day still open in calendar")
 			}
 		}
 		// Restoring a date must remove its old interval without losing adjacent dates.
@@ -322,32 +378,28 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		b := f.book(0, 1, "09:30")
 		must(t, f.s.replyBooking(ctx, b.OwnerID, Command{ID: b.ID, Accept: true}))
 		must(t, f.s.visibility(ctx, b.OwnerID, Command{ID: "activity-" + b.ID, DetailUsers: []string{grantee.ID}}))
-		calendar := func(viewer string) (map[string]any, []any) {
+		calendar := func(viewer string) map[string]any {
 			t.Helper()
-			snapshot, err := f.s.State(ctx, Session{UserID: viewer}, "2030-06-03")
+			snapshot, err := f.s.Calendar(ctx, viewer, b.OwnerID, "2030-06-03")
 			must(t, err)
-			activities := snapshot["calendars"].(map[string][]any)[b.OwnerID]
+			activities := snapshot["activities"].([]any)
 			if len(activities) != 1 {
 				t.Fatalf("expected one calendar activity, got %d", len(activities))
 			}
-			return activities[0].(map[string]any), snapshot["people"].([]any)
+			if _, exists := snapshot["people"]; exists {
+				t.Fatal("calendar response contains unrelated people data")
+			}
+			return activities[0].(map[string]any)
 		}
 		for _, viewer := range []User{f.u[1], requester, grantee} {
-			item, people := calendar(viewer.ID)
+			item := calendar(viewer.ID)
 			if item["requesterName"] != requester.Name {
 				t.Fatal("readable booking activity is missing the requester name")
-			}
-			if viewer.ID == grantee.ID {
-				for _, p := range people {
-					if p.(map[string]any)["id"] == requester.ID {
-						t.Fatal("activity grant exposed the requester profile")
-					}
-				}
 			}
 		}
 		_, err := f.s.BookingDetail(ctx, grantee.ID, b.ID)
 		wantCode(t, err, "forbidden")
-		item, _ := calendar(f.u[3].ID)
+		item := calendar(f.u[3].ID)
 		if _, ok := item["requesterName"]; ok {
 			t.Fatal("busy calendar projection contains the requester name")
 		}
@@ -370,7 +422,7 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		}
 		must(t, f.s.visibility(ctx, b.OwnerID, Command{ID: "activity-" + b.ID, PublishName: true}))
 		must(t, db.Where(&Activity{ID: a.ID}).Take(&a).Error)
-		item, _ = calendar(grantee.ID)
+		item = calendar(grantee.ID)
 		if _, ok := item["requesterName"]; ok {
 			t.Fatal("name-only projection contains the requester name after grant removal")
 		}

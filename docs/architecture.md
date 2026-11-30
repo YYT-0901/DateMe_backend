@@ -13,7 +13,7 @@
 | friends.go | 既有账号邮箱邀请、受邀者确认、规范用户对好友 |
 | calendar.go / availability.go | Activities, grants, occupancy; shared availability resolver, daily defaults and date overrides |
 | booking.go | 提交/确认/拒绝/撤回、冲突失效、改期/取消提案和批准版本 |
-| state.go | 只读一致快照、忙闲安全投影、参与者预约详情 |
+| state.go | 首页/页面级只读资源、忙闲安全投影、参与者预约详情 |
 | notification.go | 双方 Notice、SMTP outbox、租约/失败恢复/本人重试、到时过期 |
 | internal/httpserver/api.go | JSON边界、认证Cookie、Origin/CSRF、状态码 |
 | migrations/ | 显式SQL、版本检查/执行器，无AutoMigrate |
@@ -49,8 +49,13 @@ same owner row used by booking transactions. No future rows are generated.
 | GET /healthz、/readyz | 存活、真实MySQL就绪 |
 | POST /api/auth/code | 用途绑定的邮箱发码，只回challenge，不回验证码 |
 | POST /api/auth/register、password、verify、logout | 注册、两种登录、退出（完整路径均为/api/auth/…） |
-| GET /api/state?week=YYYY-MM-DD | 本人/好友该周日历和本人相关业务状态，服务器裁剪字段 |
+| GET /api/home | 会话、当前用户、日历成员名称和导航待处理计数 |
+| GET /api/calendars/{id}?week=YYYY-MM-DD | 仅本人或所选好友的单周日历、开放时间；本人日历附页面所需偏好和下一次预约摘要 |
+| GET /api/bookings | 本人预约列表摘要与提案；不含版本、备注和活动 ACL 详情 |
 | GET /api/bookings/{id} | 仅参与者的正式预约/版本详情 |
+| GET /api/friends | 好友页面资料与邀请记录 |
+| GET /api/notifications | 最新 200 条站内消息与邮件状态 |
+| GET /api/settings | 本人账号资料与日程偏好 |
 | POST /api/friends/invite、/api/friends/reply | 邀请与受邀者确认/拒绝 |
 | POST /api/activities、/api/activities/update、/api/activities/delete | 创建自建活动，主人编辑或删除尚未开始的自建活动 |
 | POST /api/activities/visibility | 主人修改逐活动权限/公开名 |
@@ -61,7 +66,7 @@ same owner row used by booking transactions. No future rows are generated.
 
 请求字段在 `service.Command`，前端通过同级 `DateMe_frontend/src/api/client.ts` 调用功能接口。登录后写入必须带 X-CSRF-Token；浏览器 Cookie 为 HttpOnly。错误只返回机器码，由前端集中本地化。输入 32 KiB 上限，未知字段拒绝。
 
-日历按周查，预约/提案历史目前全量返回本人相关记录，通知最新200条；首版未做分页、大规模性能验收或保留清理。扩展用户规模前需要分页/监控与恢复设计，不能将当前测试视为生产容量承诺。
+浏览器先读取 `/api/home`，再按当前导航读取页面资源；好友日历只在选中该好友后查询。日历成员名称不随周数据重复传输，写操作只刷新首页计数和当前页面。日历按周查，预约/提案历史目前全量返回本人相关摘要，通知最新200条；首版未做分页、大规模性能验收或保留清理。扩展用户规模前需要分页/监控与恢复设计，不能将当前测试视为生产容量承诺。
 
 ## Agent API v1
 
