@@ -1,5 +1,9 @@
 # 配置与数据库
 
+内置日历精灵由后端 `AI_API_KEY/AI_BASE_URL/AI_MODEL/AI_TIMEOUT_SECONDS/AI_CHAT_RATE_LIMIT` 配置；默认关闭，密钥只在服务端。模型需支持 OpenAI 兼容 function tools。实际服务连通尚待部署者配置验证；配置校验见 `config.go`，方案见 ADR-0005。
+
+侧栏补充版本要求兼容模型同时支持 SSE `stream=true`；代理需逐片转发，不缓存或缓冲。未新增配置或迁移；接口非流式 JSON 模式仍兼容既有客户端。
+
 .env.example、internal/config/config.go为字段依据，cmd入口加载.env且OS优先；测试不自动读.env。scripts/init-local.py仅补缺失配置/随机APP_SECRET，不输出值。
 
 | 配置 | 作用 |

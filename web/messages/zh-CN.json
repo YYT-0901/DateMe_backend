@@ -1,4 +1,5 @@
 {
+  "assistant_review": "操作卡片准备好了！请核对时间和内容，点击“确认执行”后才会保存。",
   "token_created": "已创建 AI 访问令牌",
   "token_revoked": "已撤销 AI 访问令牌",
   "token_security_body": "如非本人操作，请登录 DateMe，在 AI 接入设置中检查并撤销未知令牌。",

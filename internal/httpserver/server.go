@@ -19,6 +19,7 @@ func New(ping PingFunc, backend *service.Service, frontend fs.FS) (http.Handler,
 		return nil, err
 	}
 	registerAPI(mux, backend)
+	registerAssistant(mux, backend)
 	bundle, err := buildSkillBundle()
 	if err != nil {
 		return nil, err

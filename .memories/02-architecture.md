@@ -1,5 +1,9 @@
 # 架构
 
+v1.11.3 内置精灵：`internal/httpserver/assistant.go` 使用浏览器会话/CSRF，`service/assistant*.go` 服务端调用兼容模型及白名单工具；只读复用授权 Agent 投影，写工具返回本人绑定签名卡片，确认后复用 ApplyAgentWrite。知识嵌入 `web/assistant.md`；无新表。依据 ADR-0005 与 SPR-001～006。
+
+补充 SPR-007～010：右侧可调宽/手机全屏侧栏；fetch SSE → Go逐片Flush → 模型stream=true。`assistant_stream.go` 拼接工具增量并等待合法finish和[DONE]；取消沿context传递。中断轮次保留原始提问及部分回复，并标记未完成/未执行，以便继续补充；无可执行卡片。前端 Markdown 安全渲染和逐字效果见 `features/assistant/`。
+
 正式详细入口 `docs/architecture.md`、`docs/decisions/0002-application-implementation.md`。
 
 cmd/dateme 装配 config/database/migrations/service/httpserver。业务采用 internal/service 按文件分职责。React 构建产物通过 Go 同源加载 API，开发时由 Vite 代理。migrations/0001_initial.sql 含初始业务表及 schema 版本执行器，正常启动不改表。

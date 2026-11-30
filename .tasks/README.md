@@ -1,5 +1,7 @@
 # DateMe 任务入口
 
+- [日历精灵 v1.11.3](calendar-sprite-v1.11.3.md)：内置系统问答、授权数据查询、聊天操作卡片与服务端模型配置。
+
 - [Self-created activity editing and deletion](self-activity-management.md) tracks REQ-019 owner actions and verification.
 
 - [React frontend migration](react-frontend.md) tracks the workspace split, component migration, and verification.

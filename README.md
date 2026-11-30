@@ -67,6 +67,38 @@ mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025
 
 正常启动必须有数据库、迁移和 APP_SECRET；缺失即退出，不降级为模拟。`-preview` 只供无数据库查看登录界面，不能注册/保存，`/readyz` 为503。正常模式 `/healthz` 为200，`/readyz` 真实探测数据库。远程运行需配置 PUBLIC_URL、HTTPS/Secure Cookie、MySQL TLS 和 SMTP TLS，当前没有验证公网部署。
 
+## 日历精灵 v1.11.3
+
+登录后点击右下角日历精灵图案，打开从右侧滑入的聊天侧栏（桌面可拖动左边缘调宽，手机全屏）。
+小历以流式 Markdown 逐字回答，支持粗体、列表、代码和表格，可停止生成。可多轮询问系统功能、查询授权日历/好友/预约/消息，
+并生成个人日程、好友预约、默认或当天开放时间的操作卡片。核对后点击“确认执行”才保存；
+预约仍需好友确认。同卡片重复确认不会重复创建。聊天仅保留在当前页面内存。
+
+在后端 `.env` 填写支持工具调用的 OpenAI 兼容服务配置，重启 Go：
+
+```dotenv
+AI_API_KEY=<在本机填写服务密钥>
+AI_BASE_URL=https://your-provider.example/v1
+AI_MODEL=<支持工具调用的模型名>
+AI_TIMEOUT_SECONDS=40
+AI_CHAT_RATE_LIMIT=10
+```
+
+Base URL 填 API 前缀，服务端自动追加 `/chat/completions`。模型需支持 function tools 和
+`parallel_tool_calls=false` 和 `stream=true` 的 SSE 响应。远程服务必须 HTTPS，本机回环服务允许 HTTP。Key 与模型同时留空
+时功能禁用并提示配置；已有环境变量优先于 `.env`。聊天和确认共用每账号每分钟限流。
+只在后端配置密钥，不放入前端 `VITE_*`。对话和所需的授权查询数据会发给配置的 AI 服务；
+模型可能出错，操作必须经卡片确认。详细方案见 [ADR-0005](docs/decisions/0005-calendar-sprite.md)。
+
+聊天使用 `Accept: text/event-stream` 请求；反向代理需允许逐片转发，避免缓存或缓冲响应。
+中断时保留已收到内容并标记未完成，不会将半截工具调用转换为操作卡片。
+
+精灵浏览器验收脚本为 `scripts/check-assistant.cjs`，使用既有 `check-api.py` 在独立
+`*_test` 库生成的 fixture。测试应用的 `AI_BASE_URL` 指向 `http://127.0.0.1:19083/v1`，
+`AI_MODEL=sprite-tool-fixture`，Key 使用任意非空公开测试值。脚本自带本地模型协议模拟器，
+不测试外部模型效果；需要可用的 Playwright、Chrome 和 `DATEME_E2E_DIR`，测试记录见
+[v1.11.3 验证](.tasks/calendar-sprite-v1.11.3.md)。
+
 ## AI Integration v1.11.1
 
 Apply migration 0003 using the migration account before starting the new

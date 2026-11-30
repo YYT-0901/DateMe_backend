@@ -154,6 +154,9 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 	t.Run("agent idempotency rollback and concurrent booking decisions", func(t *testing.T) {
 		testAgentTransactions(t, newFixture(t, db, c, catalog))
 	})
+	t.Run("calendar sprite confirmation privacy conflicts and booking approval", func(t *testing.T) {
+		testAssistantTransactions(t, newFixture(t, db, c, catalog))
+	})
 	t.Run("agent token lifecycle and session-bound verification", func(t *testing.T) {
 		testAgentTokens(t, newFixture(t, db, c, catalog))
 	})

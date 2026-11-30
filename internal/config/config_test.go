@@ -2,6 +2,32 @@ package config
 
 import "testing"
 
+func TestAssistantConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, key, model string
+		timeout, rate          int
+		invalid                bool
+	}{
+		{"disabled", "", "", "", 40, 10, false},
+		{"compatible HTTPS", "https://api.example.test/v1", "test", "model", 40, 10, false},
+		{"local provider", "http://127.0.0.1:9000/v1", "test", "model", 40, 10, false},
+		{"partial configuration", "https://api.example.test/v1", "test", "", 40, 10, true},
+		{"remote cleartext", "http://api.example.test/v1", "test", "model", 40, 10, true},
+		{"URL credentials", "https://user:password@example.test/v1", "test", "model", 40, 10, true},
+		{"query", "https://api.example.test/v1?key=private", "test", "model", 40, 10, true},
+		{"header injection", "https://api.example.test/v1", "test\r\nX-Extra: value", "model", 40, 10, true},
+		{"excessive timeout", "https://api.example.test/v1", "test", "model", 61, 10, true},
+		{"excessive rate", "https://api.example.test/v1", "test", "model", 40, 121, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Config{AssistantBaseURL: tc.base, AssistantAPIKey: tc.key, AssistantModel: tc.model, AssistantTimeoutSeconds: tc.timeout, AssistantRateLimit: tc.rate}
+			if (c.validateAssistant() != nil) != tc.invalid {
+				t.Fatal("unexpected assistant configuration validation")
+			}
+		})
+	}
+}
+
 func TestConfigurationBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

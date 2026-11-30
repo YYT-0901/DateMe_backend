@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/mail"
 	"sort"
 	"strings"
@@ -70,6 +71,7 @@ func (c Command) setCreatedID(id string) {
 }
 
 type Service struct {
+	assistantHTTP *http.Client
 	DB            *gorm.DB
 	Config        config.Config
 	Text          map[string]string
@@ -78,7 +80,8 @@ type Service struct {
 }
 
 func New(db *gorm.DB, c config.Config, text map[string]string) *Service {
-	return &Service{DB: db, Config: c, Text: text, Now: func() time.Time { return time.Now().UTC() }, passwordSlots: make(chan struct{}, 2)}
+	return &Service{DB: db, Config: c, Text: text, Now: func() time.Time { return time.Now().UTC() }, passwordSlots: make(chan struct{}, 2),
+		assistantHTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 // InnoDB can deadlock on foreign-key checks when conflict expiry notifies a

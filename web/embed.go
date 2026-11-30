@@ -7,8 +7,11 @@ import (
 
 // Files contains the notification catalog and the downloadable Agent Skill.
 //
-//go:embed messages/*.json skill
+//go:embed messages/*.json skill assistant.md
 var Files embed.FS
+
+//go:embed assistant.md
+var AssistantKnowledge string
 
 func Catalog() (map[string]string, error) {
 	data, err := Files.ReadFile("messages/zh-CN.json")
