@@ -57,7 +57,37 @@ async function refreshed(page) {
 }
 async function state(page) {
   return page.evaluate(async function (week) {
-    return (await fetch("/api/state?week=" + week)).json();
+    const home = await (await fetch("/api/home")).json();
+    const viewer = home.viewer.id;
+    const [bookings, friends, settings, notifications, calendars] = await Promise.all([
+      fetch("/api/bookings").then(response => response.json()),
+      fetch("/api/friends").then(response => response.json()),
+      fetch("/api/settings").then(response => response.json()),
+      fetch("/api/notifications").then(response => response.json()),
+      Promise.all(home.members.map(member =>
+        fetch("/api/calendars/" + encodeURIComponent(member.id) + "?week=" + encodeURIComponent(week))
+          .then(response => response.json()),
+      )),
+    ]);
+    const people = new Map(home.members.map(person => [person.id, person]));
+    for (const person of [settings.person, ...friends.friends, ...friends.people]) {
+      people.set(person.id, {...people.get(person.id), ...person});
+    }
+    return {
+      viewer,
+      csrf: home.csrf,
+      now: home.now,
+      week: calendars[0].week,
+      people: [...people.values()],
+      friendships: home.members.filter(member => member.id !== viewer).map(member => [viewer, member.id]),
+      bookings: bookings.bookings,
+      proposals: bookings.proposals,
+      invites: friends.invitations,
+      calendars: Object.fromEntries(calendars.map(calendar => [calendar.owner, calendar.activities])),
+      availability: calendars.flatMap(calendar => calendar.availability.map(window => ({...window, owner: calendar.owner}))),
+      preferences: {[viewer]: settings.preferences},
+      notifications,
+    };
   }, fixture.week);
 }
 function card(page, id) {
@@ -137,6 +167,12 @@ async function main() {
     await check(
       "friend busy projection hides private title and details in the real DOM",
       async function () {
+        const calendarReads = [];
+        const recordCalendar = request => {
+          const url = new URL(request.url());
+          if (request.method() === "GET" && url.pathname.startsWith("/api/calendars/")) calendarReads.push(url.pathname);
+        };
+        a.on("request", recordCalendar);
         await a.getByRole("button", { name: "陈知夏", exact: true }).click();
         await a.getByRole("button", { name: "下一周", exact: true }).click();
         await a
@@ -147,6 +183,28 @@ async function main() {
         const text = await a.getByRole("dialog").innerText();
         assert.ok(!text.includes("和顾川喝茶") && !text.includes("青山茶室"));
         await a.getByRole("button", { name: "关闭", exact: true }).click();
+        a.off("request", recordCalendar);
+        assert.ok(calendarReads.length >= 2);
+        assert.ok(calendarReads.every(pathname => pathname === "/api/calendars/" + fixture.users.b.id));
+      },
+    );
+    await check(
+      "navigation loads only the selected page resource",
+      async function () {
+        const reads = [];
+        const recordRead = request => {
+          const url = new URL(request.url());
+          if (request.method() === "GET" && url.pathname.startsWith("/api/")) reads.push(url.pathname);
+        };
+        a.on("request", recordRead);
+        const loaded = a.waitForResponse(response => new URL(response.url()).pathname === "/api/bookings");
+        await nav(a, "预约");
+        assert.equal((await loaded).status(), 200);
+        a.off("request", recordRead);
+        assert.ok(reads.includes("/api/bookings"));
+        assert.ok(!reads.some(pathname => ["/api/friends", "/api/notifications", "/api/settings"].includes(pathname)));
+        assert.ok(!reads.some(pathname => pathname.startsWith("/api/calendars/")));
+        await nav(a, "日程");
       },
     );
     await check(
@@ -292,9 +350,10 @@ async function main() {
         await b.getByRole("button", { name: "同意取消", exact: true }).click();
         assert.equal((await approved).status(), 200);
         const s = await state(a);
-        const booking = s.bookings.find(function (x) {
-          return x.id === bookingID;
-        });
+        const booking = await a.evaluate(async id => {
+          const response = await fetch("/api/bookings/" + encodeURIComponent(id));
+          return response.json();
+        }, bookingID);
         assert.equal(booking.status, "cancelled");
         assert.equal(booking.versions.length, 2);
         assert.ok(
@@ -332,7 +391,7 @@ async function main() {
           .waitFor();
         assert.equal(
           await a.evaluate(async function () {
-            return (await fetch("/api/state")).status;
+            return (await fetch("/api/home")).status;
           }),
           401,
         );
@@ -372,8 +431,8 @@ async function main() {
       const day = new Date(Date.parse(fixture.nextDay + "T12:00:00Z") + 7 * 86400000).toISOString().slice(0, 10);
       async function windows() {
         return page.evaluate(async ({day, owner}) => {
-          const s = await (await fetch("/api/state?week=" + day)).json();
-          return s.availability.filter(w => w.owner === owner && w.start.startsWith(day));
+          const calendar = await (await fetch("/api/calendars/" + encodeURIComponent(owner) + "?week=" + encodeURIComponent(day))).json();
+          return calendar.availability.filter(w => w.start.startsWith(day));
         }, {day, owner: fixture.users.a.id});
       }
       await nav(page, "日程");

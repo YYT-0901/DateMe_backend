@@ -39,9 +39,37 @@ class Client:
         return data
 
     def state(self, week):
-        state = self.request('/api/state?week=' + week)
-        self.csrf = state['csrf']
-        return state
+        home = self.request('/api/home')
+        self.csrf = home['csrf']
+        viewer = home['viewer']['id']
+        bookings = self.request('/api/bookings')
+        friends = self.request('/api/friends')
+        settings = self.request('/api/settings')
+        people = {person['id']: person for person in home['members']}
+        for person in [settings['person'], *friends['friends'], *friends['people']]:
+            people[person['id']] = {**people.get(person['id'], {}), **person}
+        calendars, availability = {}, []
+        resolved_week = week
+        for member in home['members']:
+            calendar = self.request('/api/calendars/' + member['id'] + '?week=' + week)
+            resolved_week = calendar['week']
+            calendars[member['id']] = calendar['activities']
+            availability.extend({**window, 'owner': member['id']} for window in calendar['availability'])
+        return {
+            'viewer': viewer,
+            'csrf': home['csrf'],
+            'now': home['now'],
+            'week': resolved_week,
+            'people': list(people.values()),
+            'friendships': [[viewer, member['id']] for member in home['members'] if member['id'] != viewer],
+            'bookings': bookings['bookings'],
+            'proposals': bookings['proposals'],
+            'invites': friends['invitations'],
+            'calendars': calendars,
+            'availability': availability,
+            'preferences': {viewer: settings['preferences']},
+            'notifications': self.request('/api/notifications'),
+        }
 
 def mail_code(email):
     deadline = time.monotonic() + 15
@@ -158,7 +186,7 @@ def run():
     a.request('/api/notifications/read',{'all':False},expected=400)
     ok('CSRF, cross-origin, missing-target and unauthorised operations are rejected')
     a.request('/api/auth/logout',{})
-    a.request('/api/state',expected=401)
+    a.request('/api/home',expected=401)
     a.request('/api/auth/password',{'email':users['a']['email'],'password':PASSWORD})
     a.state(week)
     ok('logout revokes session and real password authentication restores same account')

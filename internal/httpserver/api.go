@@ -101,44 +101,48 @@ func validCSRF(session service.Session, r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(session.CSRF), []byte(r.Header.Get("X-CSRF-Token"))) == 1
 }
 func registerAPI(mux *http.ServeMux, s *service.Service) {
-	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
-		if s == nil {
-			apiError(w, &service.Error{Code: "unauthenticated", Status: 401})
-			return
+	authenticatedRead := func(read func(context.Context, service.Session, *http.Request) (any, error)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if s == nil {
+				apiError(w, &service.Error{Code: "unauthenticated", Status: 401})
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+			defer cancel()
+			session, err := s.Authenticate(ctx, cookieToken(r))
+			if err != nil {
+				apiError(w, err)
+				return
+			}
+			data, err := read(ctx, session, r)
+			if err != nil {
+				apiError(w, err)
+				return
+			}
+			jsonReply(w, 200, data)
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-		defer cancel()
-		session, err := s.Authenticate(ctx, cookieToken(r))
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		data, err := s.State(ctx, session, r.URL.Query().Get("week"))
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		jsonReply(w, 200, data)
-	})
-	mux.HandleFunc("GET /api/bookings/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if s == nil {
-			apiError(w, &service.Error{Code: "unauthenticated", Status: 401})
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-		defer cancel()
-		session, err := s.Authenticate(ctx, cookieToken(r))
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		data, err := s.BookingDetail(ctx, session.UserID, r.PathValue("id"))
-		if err != nil {
-			apiError(w, err)
-			return
-		}
-		jsonReply(w, 200, data)
-	})
+	}
+	mux.HandleFunc("GET /api/home", authenticatedRead(func(ctx context.Context, session service.Session, _ *http.Request) (any, error) {
+		return s.Home(ctx, session)
+	}))
+	mux.HandleFunc("GET /api/calendars/{id}", authenticatedRead(func(ctx context.Context, session service.Session, r *http.Request) (any, error) {
+		return s.Calendar(ctx, session.UserID, r.PathValue("id"), r.URL.Query().Get("week"))
+	}))
+	mux.HandleFunc("GET /api/bookings", authenticatedRead(func(ctx context.Context, session service.Session, _ *http.Request) (any, error) {
+		return s.Bookings(ctx, session.UserID)
+	}))
+	mux.HandleFunc("GET /api/bookings/{id}", authenticatedRead(func(ctx context.Context, session service.Session, r *http.Request) (any, error) {
+		return s.BookingDetail(ctx, session.UserID, r.PathValue("id"))
+	}))
+	mux.HandleFunc("GET /api/friends", authenticatedRead(func(ctx context.Context, session service.Session, _ *http.Request) (any, error) {
+		return s.Friends(ctx, session.UserID)
+	}))
+	mux.HandleFunc("GET /api/notifications", authenticatedRead(func(ctx context.Context, session service.Session, _ *http.Request) (any, error) {
+		return s.Notifications(ctx, session.UserID)
+	}))
+	mux.HandleFunc("GET /api/settings", authenticatedRead(func(ctx context.Context, session service.Session, _ *http.Request) (any, error) {
+		return s.Settings(ctx, session.UserID)
+	}))
 	mux.HandleFunc("POST /api/{action...}", func(w http.ResponseWriter, r *http.Request) {
 		if s == nil {
 			apiError(w, &service.Error{Code: "backend_unavailable", Status: 503})

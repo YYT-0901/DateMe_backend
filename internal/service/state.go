@@ -12,6 +12,7 @@ import (
 )
 
 func instant(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
 func (s *Service) personDTO(u User) map[string]any {
 	r, _ := utf8.DecodeRuneInString(u.Name)
 	colors := []string{"", "lilac", "peach", "blue", "rose"}
@@ -25,181 +26,332 @@ func (s *Service) personDTO(u User) map[string]any {
 	}
 	return map[string]any{"id": u.ID, "name": u.Name, "short": u.Name, "letter": string(r), "email": u.Email, "region": region, "color": colors[color%len(colors)], "timezone": u.Timezone}
 }
-func (s *Service) State(ctx context.Context, session Session, week string) (map[string]any, error) {
-	result := map[string]any{"viewer": session.UserID, "now": instant(s.Now()), "csrf": session.CSRF, "people": []any{}, "friendships": []any{}, "bookings": []any{}, "selfActivities": []any{}, "calendars": map[string][]any{}, "availability": []any{}, "invites": []any{}, "proposals": []any{}, "preferences": map[string]any{}, "notifications": []any{}}
+
+func weekRange(now time.Time, timezone, week string) (time.Time, time.Time, error) {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	var start time.Time
+	if week == "" {
+		local := now.In(loc)
+		start = time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+		start = start.AddDate(0, 0, -(int(start.Weekday())+6)%7)
+	} else {
+		start, err = time.ParseInLocation("2006-01-02", week, loc)
+		if err != nil || start.Year() < 1000 {
+			return time.Time{}, time.Time{}, bad("invalid_time")
+		}
+	}
+	return start, start.AddDate(0, 0, 7), nil
+}
+
+func (s *Service) preferencesDTO(tx *gorm.DB, current User) (map[string]any, error) {
+	visibility := "private"
+	if current.DefaultPublicName {
+		visibility = "public-name"
+	}
+	var rules []AvailabilityRule
+	if err := tx.Where("owner_id = ?", current.ID).Find(&rules).Error; err != nil {
+		return nil, err
+	}
+	defaults := HoursPreference{Start: "09:00", End: "21:00"}
+	overrides := []any{}
+	for _, r := range rules {
+		if r.Day == "" {
+			defaults.Enabled = !r.Closed
+			if r.EndMinute > r.StartMinute {
+				defaults.Start, defaults.End = clockMinute(r.StartMinute), clockMinute(r.EndMinute)
+			}
+			continue
+		}
+		mode := "custom"
+		if r.Closed {
+			mode = "closed"
+		}
+		overrides = append(overrides, map[string]any{"day": r.Day, "mode": mode, "start": clockMinute(r.StartMinute), "end": clockMinute(r.EndMinute)})
+	}
+	return map[string]any{"visibility": visibility, "defaultAvailability": defaults, "dateOverrides": overrides}, nil
+}
+
+// Home returns only the stable application shell and navigation counters. Page
+// records are deliberately loaded by their own endpoints.
+func (s *Service) Home(ctx context.Context, session Session) (map[string]any, error) {
+	result := map[string]any{"csrf": session.CSRF, "now": instant(s.Now()), "members": []any{}}
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current User
 		if err := tx.Where(&User{ID: session.UserID}).Take(&current).Error; err != nil {
 			return err
 		}
-		loc, err := time.LoadLocation(current.Timezone)
-		if err != nil {
-			return err
-		}
-		var start time.Time
-		if week == "" {
-			now := s.Now().In(loc)
-			start = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-			start = start.AddDate(0, 0, -(int(start.Weekday())+6)%7)
-		} else {
-			start, err = time.ParseInLocation("2006-01-02", week, loc)
-			if err != nil || start.Year() < 1000 {
-				return bad("invalid_time")
-			}
-		}
-		end := start.AddDate(0, 0, 7)
-		result["week"] = start.Format("2006-01-02")
+		result["viewer"] = map[string]any{"id": current.ID, "name": current.Name, "timezone": current.Timezone}
 		friendIDs, err := friends(tx, current.ID)
 		if err != nil {
 			return err
 		}
-		calendarIDs := append([]string{current.ID}, friendIDs...)
-		pairs := []any{}
-		for _, friend := range friendIDs {
-			pairs = append(pairs, []string{current.ID, friend})
-		}
-		result["friendships"] = pairs
-		var invitations []Invitation
-		if err := tx.Where("from_id = ? OR to_id = ?", current.ID, current.ID).Order("created_at DESC, id").Find(&invitations).Error; err != nil {
+		memberIDs := append([]string{current.ID}, friendIDs...)
+		var members []User
+		if err := tx.Select("id", "name").Where("id IN ?", memberIDs).Order("created_at, id").Find(&members).Error; err != nil {
 			return err
 		}
-		peopleIDs := append([]string{}, calendarIDs...)
-		invites := []any{}
-		for _, i := range invitations {
-			peopleIDs = append(peopleIDs, i.FromID, i.ToID)
-			invites = append(invites, map[string]any{"id": i.ID, "from": i.FromID, "to": i.ToID, "status": i.Status})
+		memberDTO := make([]any, 0, len(members))
+		for _, member := range members {
+			memberDTO = append(memberDTO, map[string]any{"id": member.ID, "name": member.Name})
 		}
-		result["invites"] = invites
-		var bookings []Booking
-		if err := tx.Where("owner_id = ? OR requester_id = ?", current.ID, current.ID).Order("created_at DESC, id").Find(&bookings).Error; err != nil {
+		result["members"] = memberDTO
+
+		var pendingBookings, pendingProposals, pendingInvitations, unreadMessages int64
+		if err := tx.Model(&Booking{}).Where("owner_id = ? AND status = ?", current.ID, Pending).Count(&pendingBookings).Error; err != nil {
 			return err
 		}
-		for _, b := range bookings {
-			peopleIDs = append(peopleIDs, b.OwnerID, b.RequesterID)
-		}
-		var people []User
-		if err := tx.Where("id IN ?", peopleIDs).Order("created_at, id").Find(&people).Error; err != nil {
+		if err := tx.Model(&Proposal{}).Where("to_id = ? AND status = ?", current.ID, Pending).Count(&pendingProposals).Error; err != nil {
 			return err
 		}
-		peopleDTO := []any{}
-		for _, u := range people {
-			peopleDTO = append(peopleDTO, s.personDTO(u))
+		if err := tx.Model(&Invitation{}).Where("to_id = ? AND status = ?", current.ID, Pending).Count(&pendingInvitations).Error; err != nil {
+			return err
 		}
-		result["people"] = peopleDTO
-		var acts []struct {
+		if err := tx.Model(&Notice{}).Where("to_id = ? AND read_at IS NULL", current.ID).Count(&unreadMessages).Error; err != nil {
+			return err
+		}
+		result["counts"] = map[string]int64{
+			"pendingBookings":    pendingBookings + pendingProposals,
+			"pendingInvitations": pendingInvitations,
+			"unreadMessages":     unreadMessages,
+		}
+		return nil
+	}, &sql.TxOptions{ReadOnly: true})
+	return result, err
+}
+
+// Calendar returns one member's week. Access to a friend's calendar is checked
+// before any activities or availability are read.
+func (s *Service) Calendar(ctx context.Context, viewer, owner, week string) (map[string]any, error) {
+	result := map[string]any{"owner": owner, "activities": []any{}, "availability": []any{}}
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if viewer != owner {
+			allowed, err := isFriend(tx, viewer, owner)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return missing()
+			}
+		}
+		var current, target User
+		if err := tx.Where(&User{ID: viewer}).Take(&current).Error; err != nil {
+			return err
+		}
+		if err := tx.Where(&User{ID: owner}).Take(&target).Error; err != nil {
+			return notFound(err)
+		}
+		start, end, err := weekRange(s.Now(), current.Timezone, week)
+		if err != nil {
+			return err
+		}
+		result["week"] = start.Format("2006-01-02")
+
+		var activities []struct {
 			Activity
 			RequesterName *string
 		}
 		if err := tx.Model(&Activity{}).
 			Select("activities.*, requester.name AS requester_name").
 			Joins("LEFT JOIN users AS requester ON requester.id = activities.requester_id").
-			Where("(activities.owner_id IN ? OR activities.requester_id IN ?) AND activities.starts_at < ? AND activities.ends_at > ?", calendarIDs, calendarIDs, end.UTC(), start.UTC()).
-			Find(&acts).Error; err != nil {
+			Where("(activities.owner_id = ? OR activities.requester_id = ?) AND activities.starts_at < ? AND activities.ends_at > ?", owner, owner, end.UTC(), start.UTC()).
+			Order("activities.starts_at, activities.id").Find(&activities).Error; err != nil {
 			return err
 		}
-		calendars := map[string][]any{}
-		for _, user := range calendarIDs {
-			calendars[user] = []any{}
-		}
-		for _, a := range acts {
-			for _, user := range calendarIDs {
-				if a.OwnerID == user || a.RequesterID == user {
-					projection, err := s.activityDTO(tx, a.Activity, current.ID, user)
-					if err != nil {
-						return err
-					}
-					if projection["requester"] != nil && a.RequesterName != nil {
-						projection["requesterName"] = *a.RequesterName
-					}
-					calendars[user] = append(calendars[user], projection)
-				}
-			}
-		}
-		result["calendars"] = calendars
-		availability := []any{}
-		for _, u := range people {
-			allowed := u.ID == current.ID
-			for _, friend := range friendIDs {
-				if u.ID == friend {
-					allowed = true
-				}
-			}
-			if !allowed {
-				continue
-			}
-			windows, err := loadWindows(tx, u, start.UTC(), end.UTC())
+		activityDTOs := make([]any, 0, len(activities))
+		for _, activity := range activities {
+			projection, err := s.activityDTO(tx, activity.Activity, viewer, owner)
 			if err != nil {
 				return err
 			}
-			for _, w := range windows {
-				availability = append(availability, map[string]any{"id": w.ID, "owner": w.OwnerID, "start": instant(w.StartsAt), "end": instant(w.EndsAt)})
+			if projection["requester"] != nil && activity.RequesterName != nil {
+				projection["requesterName"] = *activity.RequesterName
 			}
+			activityDTOs = append(activityDTOs, projection)
+		}
+		result["activities"] = activityDTOs
+
+		windows, err := loadWindows(tx, target, start.UTC(), end.UTC())
+		if err != nil {
+			return err
+		}
+		availability := make([]any, 0, len(windows))
+		for _, window := range windows {
+			availability = append(availability, map[string]any{"id": window.ID, "start": instant(window.StartsAt), "end": instant(window.EndsAt)})
 		}
 		result["availability"] = availability
-		bookingDTO := []any{}
-		for _, b := range bookings {
-			dto, err := s.bookingDTO(tx, b, current.ID)
+
+		if viewer == owner {
+			preferences, err := s.preferencesDTO(tx, current)
 			if err != nil {
 				return err
 			}
-			bookingDTO = append(bookingDTO, dto)
-		}
-		result["bookings"] = bookingDTO
-		var proposals []Proposal
-		if err := tx.Where("from_id = ? OR to_id = ?", current.ID, current.ID).Order("created_at DESC, id").Find(&proposals).Error; err != nil {
-			return err
-		}
-		proposalsDTO := []any{}
-		for _, p := range proposals {
-			proposalsDTO = append(proposalsDTO, proposalDTO(p))
-		}
-		result["proposals"] = proposalsDTO
-		visibility := "private"
-		if current.DefaultPublicName {
-			visibility = "public-name"
-		}
-		var rules []AvailabilityRule
-		if err := tx.Where("owner_id = ?", current.ID).Find(&rules).Error; err != nil {
-			return err
-		}
-		defaults := HoursPreference{Start: "09:00", End: "21:00"}
-		overrides := []any{}
-		for _, r := range rules {
-			if r.Day == "" {
-				defaults.Enabled = !r.Closed
-				if r.EndMinute > r.StartMinute {
-					defaults.Start, defaults.End = clockMinute(r.StartMinute), clockMinute(r.EndMinute)
+			result["preferences"] = preferences
+			var next Booking
+			err = tx.Where("(owner_id = ? OR requester_id = ?) AND status = ? AND starts_at > ?", viewer, viewer, Confirmed, s.Now()).
+				Order("starts_at, id").Take(&next).Error
+			if err == nil {
+				revisions, err := bookingRevisions(tx, []string{next.ID})
+				if err != nil {
+					return err
 				}
-				continue
-			}
-			mode := "custom"
-			if r.Closed {
-				mode = "closed"
-			}
-			overrides = append(overrides, map[string]any{"day": r.Day, "mode": mode, "start": clockMinute(r.StartMinute), "end": clockMinute(r.EndMinute)})
-		}
-		result["preferences"] = map[string]any{current.ID: map[string]any{"visibility": visibility, "defaultAvailability": defaults, "dateOverrides": overrides}}
-		var notices []Notice
-		if err := tx.Where(&Notice{ToID: current.ID}).Order("created_at DESC, id").Limit(200).Find(&notices).Error; err != nil {
-			return err
-		}
-		noticesDTO := []any{}
-		for _, n := range notices {
-			var mail MailTask
-			if err := tx.Select("id", "state").Where(&MailTask{ID: n.MailID}).Take(&mail).Error; err != nil {
+				result["nextBooking"] = s.bookingSummary(next, revisions[next.ID])
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
-			email := mail.State
-			if email == "sending" {
-				email = "pending"
-			}
-			noticesDTO = append(noticesDTO, map[string]any{"id": n.ID, "to": n.ToID, "title": n.Title, "body": n.Body, "booking": n.BookingID, "read": n.ReadAt != nil, "email": email, "at": instant(n.CreatedAt)})
 		}
-		result["notifications"] = noticesDTO
 		return nil
 	}, &sql.TxOptions{ReadOnly: true})
 	return result, err
 }
+
+func (s *Service) bookingSummary(b Booking, revision uint) map[string]any {
+	reason := ""
+	if b.Reason != "" {
+		reason = s.Text["reason_"+b.Reason]
+	}
+	return map[string]any{"id": b.ID, "owner": b.OwnerID, "requester": b.RequesterID, "title": b.Title,
+		"place": b.Place, "start": instant(b.StartsAt), "end": instant(b.EndsAt), "status": b.Status,
+		"reason": reason, "revision": revision}
+}
+
+func bookingRevisions(tx *gorm.DB, bookingIDs []string) (map[string]uint, error) {
+	result := map[string]uint{}
+	if len(bookingIDs) == 0 {
+		return result, nil
+	}
+	var rows []struct {
+		BookingID string
+		Revision  uint
+	}
+	err := tx.Model(&BookingVersion{}).Select("booking_id, MAX(number) AS revision").Where("booking_id IN ?", bookingIDs).Group("booking_id").Scan(&rows).Error
+	for _, row := range rows {
+		result[row.BookingID] = row.Revision
+	}
+	return result, err
+}
+
+func (s *Service) Bookings(ctx context.Context, user string) (map[string]any, error) {
+	result := map[string]any{"bookings": []any{}, "proposals": []any{}}
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var bookings []Booking
+		if err := tx.Where("owner_id = ? OR requester_id = ?", user, user).Order("created_at DESC, id").Find(&bookings).Error; err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(bookings))
+		for _, booking := range bookings {
+			ids = append(ids, booking.ID)
+		}
+		revisions, err := bookingRevisions(tx, ids)
+		if err != nil {
+			return err
+		}
+		bookingDTOs := make([]any, 0, len(bookings))
+		for _, booking := range bookings {
+			bookingDTOs = append(bookingDTOs, s.bookingSummary(booking, revisions[booking.ID]))
+		}
+		result["bookings"] = bookingDTOs
+
+		var proposals []Proposal
+		if err := tx.Where("from_id = ? OR to_id = ?", user, user).Order("created_at DESC, id").Find(&proposals).Error; err != nil {
+			return err
+		}
+		proposalDTOs := make([]any, 0, len(proposals))
+		for _, proposal := range proposals {
+			proposalDTOs = append(proposalDTOs, proposalDTO(proposal))
+		}
+		result["proposals"] = proposalDTOs
+		return nil
+	}, &sql.TxOptions{ReadOnly: true})
+	return result, err
+}
+
+func (s *Service) Friends(ctx context.Context, user string) (map[string]any, error) {
+	result := map[string]any{"friends": []any{}, "people": []any{}, "invitations": []any{}}
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		friendIDs, err := friends(tx, user)
+		if err != nil {
+			return err
+		}
+		var friendRows []User
+		if len(friendIDs) > 0 {
+			if err := tx.Where("id IN ?", friendIDs).Order("created_at, id").Find(&friendRows).Error; err != nil {
+				return err
+			}
+		}
+		friendDTOs := make([]any, 0, len(friendRows))
+		for _, friend := range friendRows {
+			friendDTOs = append(friendDTOs, s.personDTO(friend))
+		}
+		result["friends"] = friendDTOs
+
+		var invitations []Invitation
+		if err := tx.Where("from_id = ? OR to_id = ?", user, user).Order("created_at DESC, id").Find(&invitations).Error; err != nil {
+			return err
+		}
+		personIDs := []string{}
+		invitationDTOs := make([]any, 0, len(invitations))
+		for _, invitation := range invitations {
+			personIDs = append(personIDs, invitation.FromID, invitation.ToID)
+			invitationDTOs = append(invitationDTOs, map[string]any{"id": invitation.ID, "from": invitation.FromID, "to": invitation.ToID, "status": invitation.Status})
+		}
+		result["invitations"] = invitationDTOs
+		if len(personIDs) > 0 {
+			var people []User
+			if err := tx.Select("id", "name").Where("id IN ?", personIDs).Find(&people).Error; err != nil {
+				return err
+			}
+			peopleDTOs := make([]any, 0, len(people))
+			for _, person := range people {
+				peopleDTOs = append(peopleDTOs, map[string]any{"id": person.ID, "name": person.Name})
+			}
+			result["people"] = peopleDTOs
+		}
+		return nil
+	}, &sql.TxOptions{ReadOnly: true})
+	return result, err
+}
+
+func (s *Service) Notifications(ctx context.Context, user string) ([]any, error) {
+	var rows []struct {
+		Notice
+		Email string
+	}
+	err := s.DB.WithContext(ctx).Model(&Notice{}).
+		Select("notices.*, mail_tasks.state AS email").
+		Joins("JOIN mail_tasks ON mail_tasks.id = notices.mail_id").
+		Where("notices.to_id = ?", user).Order("notices.created_at DESC, notices.id").Limit(200).Find(&rows).Error
+	result := make([]any, 0, len(rows))
+	for _, row := range rows {
+		email := row.Email
+		if email == "sending" {
+			email = "pending"
+		}
+		result = append(result, map[string]any{"id": row.ID, "to": row.ToID, "title": row.Title, "body": row.Body, "booking": row.BookingID, "read": row.ReadAt != nil, "email": email, "at": instant(row.CreatedAt)})
+	}
+	return result, err
+}
+
+func (s *Service) Settings(ctx context.Context, user string) (map[string]any, error) {
+	result := map[string]any{}
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current User
+		if err := tx.Where(&User{ID: user}).Take(&current).Error; err != nil {
+			return err
+		}
+		preferences, err := s.preferencesDTO(tx, current)
+		if err != nil {
+			return err
+		}
+		result["person"] = s.personDTO(current)
+		result["preferences"] = preferences
+		return nil
+	}, &sql.TxOptions{ReadOnly: true})
+	return result, err
+}
+
 func (s *Service) activityDTO(tx *gorm.DB, a Activity, viewer, calendarOwner string) (map[string]any, error) {
 	displayID := a.ID
 	if a.BookingID != nil {
@@ -244,6 +396,7 @@ func (s *Service) activityDTO(tx *gorm.DB, a Activity, viewer, calendarOwner str
 	}
 	return dto, nil
 }
+
 func (s *Service) bookingDTO(tx *gorm.DB, b Booking, viewer string) (map[string]any, error) {
 	var versions []BookingVersion
 	if err := tx.Where(&BookingVersion{BookingID: b.ID}).Order("number").Find(&versions).Error; err != nil {
@@ -280,6 +433,7 @@ func (s *Service) bookingDTO(tx *gorm.DB, b Booking, viewer string) (map[string]
 	}
 	return dto, nil
 }
+
 func (s *Service) BookingDetail(ctx context.Context, user, bookingID string) (map[string]any, error) {
 	if strings.TrimSpace(bookingID) == "" {
 		return nil, bad("invalid_request")
@@ -295,6 +449,18 @@ func (s *Service) BookingDetail(ctx context.Context, user, bookingID string) (ma
 		}
 		var err error
 		result, err = s.bookingDTO(tx, b, user)
+		if err != nil {
+			return err
+		}
+		var proposal Proposal
+		err = tx.Where("booking_id = ? AND status = ?", b.ID, Pending).Take(&proposal).Error
+		if err == nil {
+			result["proposal"] = proposalDTO(proposal)
+			return nil
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
 		return err
 	}, &sql.TxOptions{ReadOnly: true})
 	return result, err

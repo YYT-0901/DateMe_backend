@@ -1,5 +1,7 @@
 # DateMe 任务入口
 
+- [Page-resource API split](page-resource-api.md) tracks REQ-022 lazy page loading and single-member calendar reads.
+
 - [Self-created activity editing and deletion](self-activity-management.md) tracks REQ-019 owner actions and verification.
 
 - [React frontend migration](react-frontend.md) tracks the workspace split, component migration, and verification.
