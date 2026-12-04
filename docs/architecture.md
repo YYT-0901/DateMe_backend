@@ -9,7 +9,7 @@
 | 路径 | 已实现职责 |
 | --- | --- |
 | internal/service/models.go | 统一 Status、14 类业务模型 |
-| auth.go | 注册、密码/OTP登录、持久会话、限流 |
+| auth.go / oauth.go | 注册、密码/OTP登录、可选OIDC验证邮箱登录、持久会话、限流 |
 | friends.go | 既有账号邮箱邀请、受邀者确认、规范用户对好友 |
 | calendar.go / availability.go | Activities, grants, occupancy; shared availability resolver, daily defaults and date overrides |
 | booking.go | 提交/确认/拒绝/撤回、冲突失效、改期/取消提案和批准版本 |
@@ -18,7 +18,14 @@
 | internal/httpserver/api.go | JSON边界、认证Cookie、Origin/CSRF、状态码 |
 | migrations/ | 显式SQL、版本检查/执行器，无AutoMigrate |
 
-表：users、sessions、verifications、auth_buckets、friendships、invitations、availabilities、bookings、activities、activity_grants、booking_versions、proposals、mail_tasks、notices；版本记录 schema_migrations。DDL 的外键、唯一约束和索引见 `0001_initial.sql`。
+Core tables remain users, sessions, verifications, auth_buckets, friendships,
+invitations, availabilities, bookings, activities, activity_grants,
+booking_versions, proposals, mail_tasks, and notices. OIDC adds `oauth_logins`
+for short-lived browser-bound transactions and `oauth_identities` for hashed
+issuer/subject account bindings. The `oauth_registrations` table holds the
+verified email and expiry while a new user chooses a password. Provider tokens
+are discarded. The migration SQL defines the foreign keys, unique constraints,
+and indexes.
 
 Migration 0002 adds `availability_rules` (owner/date primary key). Empty date
 stores daily defaults; explicit dates support custom hours or closure. Effective
@@ -49,6 +56,8 @@ same owner row used by booking transactions. No future rows are generated.
 | GET /healthz、/readyz | 存活、真实MySQL就绪 |
 | POST /api/auth/code | 用途绑定的邮箱发码，只回challenge，不回验证码 |
 | POST /api/auth/register、password、verify、logout | 注册、两种登录、退出（完整路径均为/api/auth/…） |
+| GET /api/auth/methods、/api/auth/oidc/start、/api/auth/oidc/callback | Discover the optional OIDC method, start Authorization Code plus PKCE, and sign in or begin signup |
+| GET and POST /api/auth/oidc/register | Read the verified signup email or set a display name and password using the short-lived signup cookie |
 | GET /api/home | 会话、当前用户、日历成员名称和导航待处理计数 |
 | GET /api/calendars/{id}?week=YYYY-MM-DD | 仅本人或所选好友的单周日历、开放时间；本人日历附页面所需偏好和下一次预约摘要 |
 | GET /api/bookings | 本人预约列表摘要与提案；不含版本、备注和活动 ACL 详情 |

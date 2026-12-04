@@ -17,7 +17,7 @@ npm run build
 Pop-Location
 ```
 
-从后端目录启动时自动使用同级前端的 `dist/`。部署时可指定 `-frontend <path-to-dist>`。替换构建产物后重启 Go。
+从后端目录启动时自动使用同级前端的 `dist/`。部署时可指定 `-frontend <path-to-dist>`。后端每次打开页面时读取当前 `index.html`，原目录内重新构建完成后刷新页面即可。首次生成 `dist/`、替换整个目录或切换构建目录后需要重新启动 Go。
 
 ## 在这台机器启动
 
@@ -66,6 +66,32 @@ mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025
 ```
 
 正常启动必须有数据库、迁移和 APP_SECRET；缺失即退出，不降级为模拟。`-preview` 只供无数据库查看登录界面，不能注册/保存，`/readyz` 为503。正常模式 `/healthz` 为200，`/readyz` 真实探测数据库。远程运行需配置 PUBLIC_URL、HTTPS/Secure Cookie、MySQL TLS 和 SMTP TLS，当前没有验证公网部署。
+
+## OpenID Connect login and registration v1.12.1
+
+DateMe can expose one optional OpenID Connect provider for sign-in and
+registration. Register the exact callback `<PUBLIC_URL>/api/auth/oidc/callback`
+and set the issuer and client credentials on the backend. The provider name
+controls the button label.
+
+```dotenv
+OIDC_ISSUER_URL=https://identity.example.com
+OIDC_CLIENT_ID=<provider-client-id>
+OIDC_CLIENT_SECRET=<provider-client-secret>
+OIDC_PROVIDER_NAME=<login-button-label>
+```
+
+The provider must support discovery, Authorization Code flow, PKCE `S256`, and
+an ID token containing `email` and `email_verified=true`. Configure an issuer
+that is authoritative for the email addresses it asserts. A matching DateMe
+account signs in directly. A new user chooses a display name and a DateMe
+password (at least 6 characters) on a completion form that expires after 10
+minutes. Subsequent sign-ins use the issuer and subject binding. With Google,
+first-time linking and registration accept Gmail and verified Google Workspace
+addresses. Other addresses can use DateMe's email-code flow.
+
+Apply migration 0005 before starting the updated backend. The same client
+credentials and callback URL apply to both flows.
 
 ## 日历精灵 v1.11.3
 

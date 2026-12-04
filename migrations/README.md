@@ -1,10 +1,14 @@
 # 显式数据库迁移
 
-Normal startup requires schema version 3 and checks it through `migrate.go`.
+Normal startup requires schema version 5 and checks it through `migrate.go`.
 Apply the numbered SQL migrations explicitly. Migration 0002 adds
 `availability_rules` and preserves existing users and dated intervals.
 Migration 0003 adds token, audit, and idempotency tables and allows notices
 without a booking reference for token lifecycle events.
+Migration 0004 adds short-lived OAuth login transactions and stable hashed
+OpenID Connect identity bindings. It stores no provider access or refresh token.
+Migration 0005 adds expiring registration records for verified OpenID Connect
+emails before users set their DateMe password.
 An empty `day` identifies the daily default, while `YYYY-MM-DD` identifies an
 owner-local date override. Apply explicitly with the migration account before
 starting the updated application.

@@ -19,7 +19,13 @@ var availabilityRules string
 //go:embed 0003_ai_integration.sql
 var aiIntegration string
 
-var scripts = []string{initial, availabilityRules, aiIntegration}
+//go:embed 0004_oauth_login.sql
+var oauthLogin string
+
+//go:embed 0005_oauth_registration.sql
+var oauthRegistration string
+
+var scripts = []string{initial, availabilityRules, aiIntegration, oauthLogin, oauthRegistration}
 
 type SchemaMigration struct {
 	Version   uint `gorm:"primaryKey"`

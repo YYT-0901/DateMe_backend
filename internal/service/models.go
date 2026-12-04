@@ -46,6 +46,32 @@ type AuthBucket struct {
 	LastAt      time.Time
 	Count       int
 }
+type OAuthLogin struct {
+	ID           string `gorm:"primaryKey;size:64"`
+	BrowserHash  string
+	Nonce        string
+	PKCEVerifier string
+	ExpiresAt    time.Time
+	CreatedAt    time.Time
+}
+type OAuthIdentity struct {
+	ID        string `gorm:"primaryKey;size:64"`
+	UserID    string
+	IssuerID  string
+	CreatedAt time.Time
+}
+type OAuthRegistration struct {
+	ID         string `gorm:"primaryKey;size:64"`
+	IdentityID string
+	IssuerID   string
+	Email      string
+	ExpiresAt  time.Time
+}
+
+func (OAuthLogin) TableName() string        { return "oauth_logins" }
+func (OAuthIdentity) TableName() string     { return "oauth_identities" }
+func (OAuthRegistration) TableName() string { return "oauth_registrations" }
+
 type Friendship struct {
 	UserA     string `gorm:"primaryKey;size:32"`
 	UserB     string `gorm:"primaryKey;size:32"`

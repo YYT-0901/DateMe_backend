@@ -11,3 +11,8 @@ tokens, the `/api/v1` REST contract, and a credential-free Skill ZIP. Local
 HTTP validation uses a generic caller with MySQL 8.4 and Mailpit. Public HTTPS,
 vendor-specific clients, and the optional MCP adapter remain future work.
 See `docs/requirements/ai-integration-v1.11.1.md` and the matching task record.
+
+2026-12-03 added an optional standards-based OpenID Connect client. Local tests
+cover discovery, token exchange, PKCE, JWKS validation, and claims with an
+in-process provider. No real provider application, credentials, or public HTTPS
+callback has been configured or verified.

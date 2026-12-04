@@ -97,6 +97,49 @@ func sameOrigin(r *http.Request, s *service.Service) bool {
 func setSession(w http.ResponseWriter, s *service.Service, token string) {
 	http.SetCookie(w, &http.Cookie{Name: "dateme_session", Value: token, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600})
 }
+func oauthCookie(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+func setOAuthBrowser(w http.ResponseWriter, s *service.Service, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name: "dateme_oauth", Value: value, Path: "/api/auth/oidc/callback", HttpOnly: true,
+		Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: maxAge,
+	})
+}
+
+const oauthRegistrationCookie = "dateme_oauth_registration"
+
+func setOAuthRegistration(w http.ResponseWriter, s *service.Service, token string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name: oauthRegistrationCookie, Value: token, Path: "/api/auth/oidc/register", HttpOnly: true,
+		Secure: s.Config.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: maxAge,
+	})
+}
+func oauthFailureCode(err error) string {
+	var business *service.Error
+	if errors.As(err, &business) {
+		switch business.Code {
+		case "oauth_cancelled", "oauth_email_unverified", "oauth_email_verification_required",
+			"oauth_failed", "oauth_identity_conflict", "oauth_unavailable", "rate_limited":
+			return business.Code
+		}
+	}
+	slog.Error("OAuth callback failed", "error_type", errorClass(err))
+	return "oauth_failed"
+}
+func redirectOAuthResult(w http.ResponseWriter, r *http.Request, code string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	target := "/"
+	if code != "" {
+		target += "?auth_error=" + url.QueryEscape(code)
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
 func validCSRF(session service.Session, r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(session.CSRF), []byte(r.Header.Get("X-CSRF-Token"))) == 1
 }
@@ -143,6 +186,78 @@ func registerAPI(mux *http.ServeMux, s *service.Service) {
 	mux.HandleFunc("GET /api/settings", authenticatedRead(func(ctx context.Context, session service.Session, _ *http.Request) (any, error) {
 		return s.Settings(ctx, session.UserID)
 	}))
+	mux.HandleFunc("GET /api/auth/methods", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var method *service.OIDCMethod
+		if s != nil {
+			method = s.OIDCMethod()
+		}
+		jsonReply(w, 200, map[string]any{"oidc": method})
+	})
+	mux.HandleFunc("GET /api/auth/oidc/start", func(w http.ResponseWriter, r *http.Request) {
+		if s == nil || s.OIDCMethod() == nil {
+			redirectOAuthResult(w, r, "oauth_unavailable")
+			return
+		}
+		if !sameOrigin(r, s) {
+			redirectOAuthResult(w, r, "oauth_failed")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		location, browser, err := s.BeginOIDC(ctx, ipAddress(r))
+		if err != nil {
+			redirectOAuthResult(w, r, oauthFailureCode(err))
+			return
+		}
+		setOAuthBrowser(w, s, browser, 10*60)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		http.Redirect(w, r, location, http.StatusFound)
+	})
+	mux.HandleFunc("GET /api/auth/oidc/callback", func(w http.ResponseWriter, r *http.Request) {
+		if s == nil || s.OIDCMethod() == nil {
+			redirectOAuthResult(w, r, "oauth_unavailable")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		query := r.URL.Query()
+		result, err := s.CompleteOIDC(
+			ctx, query.Get("state"), oauthCookie(r, "dateme_oauth"), query.Get("code"), query.Get("error"), ipAddress(r),
+		)
+		setOAuthBrowser(w, s, "", -1)
+		if err != nil {
+			redirectOAuthResult(w, r, oauthFailureCode(err))
+			return
+		}
+		if result.RegistrationToken != "" {
+			setOAuthRegistration(w, s, result.RegistrationToken, int(service.OIDCRegistrationTTL/time.Second))
+			http.Redirect(w, r, "/?auth_step=oidc_registration", http.StatusSeeOther)
+			return
+		}
+		setOAuthRegistration(w, s, "", -1)
+		setSession(w, s, result.SessionToken)
+		redirectOAuthResult(w, r, "")
+	})
+	mux.HandleFunc("GET /api/auth/oidc/register", func(w http.ResponseWriter, r *http.Request) {
+		if s == nil || s.OIDCMethod() == nil {
+			apiError(w, &service.Error{Code: "oauth_registration_expired", Status: 400})
+			return
+		}
+		if !sameOrigin(r, s) {
+			apiError(w, &service.Error{Code: "csrf_failed", Status: 403})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		email, err := s.OIDCRegistrationEmail(ctx, oauthCookie(r, oauthRegistrationCookie))
+		if err != nil {
+			apiError(w, err)
+			return
+		}
+		jsonReply(w, http.StatusOK, map[string]string{"email": email})
+	})
 	mux.HandleFunc("POST /api/{action...}", func(w http.ResponseWriter, r *http.Request) {
 		if s == nil {
 			apiError(w, &service.Error{Code: "backend_unavailable", Status: 503})
@@ -161,6 +276,16 @@ func registerAPI(mux *http.ServeMux, s *service.Service) {
 		}
 		action := r.PathValue("action")
 		switch action {
+		case "auth/oidc/register":
+			token, err := s.RegisterOIDC(ctx, oauthCookie(r, oauthRegistrationCookie), c.Name, c.Password, ipAddress(r))
+			if err != nil {
+				apiError(w, err)
+				return
+			}
+			setOAuthRegistration(w, s, "", -1)
+			setSession(w, s, token)
+			jsonReply(w, http.StatusOK, map[string]bool{"ok": true})
+			return
 		case "auth/code":
 			challenge, err := s.SendCode(ctx, c, ipAddress(r))
 			if err != nil {

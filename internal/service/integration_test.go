@@ -94,6 +94,7 @@ func newFixture(t *testing.T, db *gorm.DB, c config.Config, catalog map[string]s
 				tx.Where("owner_id IN ?", ids).Delete(&AccessTokenEvent{}),
 				tx.Where("owner_id IN ?", ids).Delete(&AccessToken{}),
 				tx.Where("owner_id IN ?", ids).Delete(&AgentWrite{}),
+				tx.Where("user_id IN ?", ids).Delete(&OAuthIdentity{}),
 				tx.Where("to_email IN ?", emails).Delete(&MailTask{}),
 				tx.Where("email IN ?", emails).Delete(&Verification{}),
 				tx.Where("id IN ?", ids).Delete(&User{}),
@@ -159,6 +160,206 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 	})
 	t.Run("agent token lifecycle and session-bound verification", func(t *testing.T) {
 		testAgentTokens(t, newFixture(t, db, c, catalog))
+	})
+	t.Run("OIDC verified email linking browser binding and stable identity", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		fixtureIP := id()
+		issuer := "https://identity.example.test/" + id()
+		var stateIDs []string
+		var registrationIDs []string
+		googleSubject := id()
+		googleIssuer := "https://accounts.google.com"
+		t.Cleanup(func() {
+			must(t, db.Where("id IN ?", stateIDs).Delete(&OAuthLogin{}).Error)
+			must(t, db.Where("id IN ?", registrationIDs).Delete(&OAuthRegistration{}).Error)
+			keys := []string{
+				digest("oauth-start-ip:" + fixtureIP), digest("oauth-callback-ip:" + fixtureIP),
+				digest("register-ip:" + fixtureIP), digest("login-ip:" + fixtureIP),
+				digest("oauth-identity:" + digest(googleIssuer+"\x00"+googleSubject)),
+			}
+			for _, subject := range []string{"subject-1", "subject-2", "subject-new", "subject-competing", "subject-concurrent"} {
+				keys = append(keys, digest("oauth-identity:"+digest(issuer+"\x00"+subject)))
+			}
+			for _, user := range f.u {
+				keys = append(keys, digest("login-email:"+user.Email))
+			}
+			must(t, db.Where("id IN ?", keys).Delete(&AuthBucket{}).Error)
+		})
+		provider := &fakeOIDC{identity: oidcIdentity{
+			Issuer: issuer, Subject: "subject-1",
+			Email: f.u[0].Email, EmailVerified: true,
+		}}
+		f.s.oidc = provider
+
+		begin := func(s *Service) (string, string) {
+			location, browser, err := s.BeginOIDC(context.Background(), fixtureIP)
+			must(t, err)
+			state := strings.TrimPrefix(location, "https://identity.example.test/authorize?state=")
+			if len(state) != 64 || len(browser) != 64 {
+				t.Fatal("OIDC start did not issue bounded browser state")
+			}
+			stateIDs = append(stateIDs, digest(state))
+			return state, browser
+		}
+		complete := func(state, browser string) Session {
+			result, err := f.s.CompleteOIDC(context.Background(), state, browser, "fixture-code", "", fixtureIP)
+			must(t, err)
+			if result.SessionToken == "" || result.RegistrationToken != "" {
+				t.Fatal("existing account did not receive a login session")
+			}
+			session, err := f.s.Authenticate(context.Background(), result.SessionToken)
+			must(t, err)
+			return session
+		}
+
+		state, browser := begin(f.s)
+		if _, err := f.s.CompleteOIDC(context.Background(), state, randomToken(32), "fixture-code", "", fixtureIP); err == nil {
+			t.Fatal("OIDC callback accepted a different browser")
+		}
+		if session := complete(state, browser); session.UserID != f.u[0].ID {
+			t.Fatal("verified email did not link the existing account")
+		}
+		provider.identity.Email = f.u[1].Email
+		state, browser = begin(f.s)
+		if session := complete(state, browser); session.UserID != f.u[0].ID {
+			t.Fatal("linked provider subject followed a changed email to another account")
+		}
+
+		provider.identity = oidcIdentity{
+			Issuer: issuer, Subject: "subject-unverified",
+			Email: f.u[2].Email, EmailVerified: false,
+		}
+		state, browser = begin(f.s)
+		_, err := f.s.CompleteOIDC(context.Background(), state, browser, "fixture-code", "", fixtureIP)
+		wantCode(t, err, "oauth_email_unverified")
+
+		provider.identity = oidcIdentity{
+			Issuer: googleIssuer, Subject: googleSubject, Email: f.u[2].Email, EmailVerified: true,
+		}
+		state, browser = begin(f.s)
+		_, err = f.s.CompleteOIDC(context.Background(), state, browser, "fixture-code", "", fixtureIP)
+		wantCode(t, err, "oauth_email_verification_required")
+
+		t.Run("new verified email requires password before creating an account", func(t *testing.T) {
+			ctx := context.Background()
+			newEmail := id() + "@example.test"
+			provider.identity = oidcIdentity{
+				Issuer: issuer, Subject: "subject-new", Email: newEmail, EmailVerified: true,
+			}
+			pending := func() string {
+				state, browser := begin(f.s)
+				result, err := f.s.CompleteOIDC(ctx, state, browser, "fixture-code", "", fixtureIP)
+				must(t, err)
+				if result.RegistrationToken == "" || result.SessionToken != "" {
+					t.Fatal("new email did not receive a registration-only credential")
+				}
+				registrationIDs = append(registrationIDs, f.s.oidcRegistrationID(result.RegistrationToken))
+				return result.RegistrationToken
+			}
+			ticket := pending()
+			expired := pending()
+			must(t, db.Model(&OAuthRegistration{ID: f.s.oidcRegistrationID(expired)}).
+				Update("expires_at", f.s.Now()).Error)
+			_, err := f.s.RegisterOIDC(ctx, expired, "Fixture", "valid6", fixtureIP)
+			wantCode(t, err, "oauth_registration_expired")
+
+			provider.identity.Subject = "subject-competing"
+			competing := pending()
+			var users int64
+			must(t, db.Model(&User{}).Where(&User{Email: newEmail}).Count(&users).Error)
+			if users != 0 {
+				t.Fatal("provider callback created an account before password setup")
+			}
+			email, err := f.s.OIDCRegistrationEmail(ctx, ticket)
+			must(t, err)
+			if email != newEmail {
+				t.Fatal("completion lost the verified email")
+			}
+			_, err = f.s.RegisterOIDC(ctx, randomToken(32), "Fixture", "valid6", fixtureIP)
+			wantCode(t, err, "oauth_registration_expired")
+			_, err = f.s.RegisterOIDC(ctx, ticket, "Fixture", "short", fixtureIP)
+			wantCode(t, err, "invalid_password")
+			token, err := f.s.RegisterOIDC(ctx, ticket, "Fixture", "valid6", fixtureIP)
+			must(t, err)
+			var newUser User
+			must(t, db.Where(&User{Email: newEmail}).Take(&newUser).Error)
+			f.u = append(f.u, newUser)
+			session, err := f.s.Authenticate(ctx, token)
+			must(t, err)
+			passwordToken, err := f.s.LoginPassword(ctx, Command{Email: newEmail, Password: "valid6"}, fixtureIP)
+			must(t, err)
+			passwordSession, err := f.s.Authenticate(ctx, passwordToken)
+			must(t, err)
+			var hours AvailabilityRule
+			must(t, db.Where("owner_id = ? AND day = ?", newUser.ID, "").Take(&hours).Error)
+			if session.UserID != newUser.ID || passwordSession.UserID != newUser.ID ||
+				hours.StartMinute != 9*60 || hours.EndMinute != 21*60 {
+				t.Fatal("registration did not create the expected account, credentials, and default availability")
+			}
+			_, err = f.s.RegisterOIDC(ctx, ticket, "Fixture", "valid6", fixtureIP)
+			wantCode(t, err, "oauth_registration_expired")
+			_, err = f.s.RegisterOIDC(ctx, competing, "Fixture", "valid6", fixtureIP)
+			wantCode(t, err, "account_exists")
+			provider.identity.Subject = "subject-new"
+			state, browser := begin(f.s)
+			if complete(state, browser).UserID != newUser.ID {
+				t.Fatal("subsequent provider login did not use the registered account")
+			}
+		})
+
+		provider.identity = oidcIdentity{
+			Issuer: issuer, Subject: "subject-2",
+			Email: f.u[0].Email, EmailVerified: true,
+		}
+		state, browser = begin(f.s)
+		_, err = f.s.CompleteOIDC(context.Background(), state, browser, "fixture-code", "", fixtureIP)
+		wantCode(t, err, "oauth_identity_conflict")
+
+		state, browser = begin(f.s)
+		_, err = f.s.CompleteOIDC(context.Background(), state, browser, "", "access_denied", fixtureIP)
+		wantCode(t, err, "oauth_cancelled")
+		_, err = f.s.CompleteOIDC(context.Background(), state, browser, "fixture-code", "", fixtureIP)
+		wantCode(t, err, "oauth_failed")
+		state, browser = begin(f.s)
+		must(t, db.Model(&OAuthLogin{ID: digest(state)}).Update("expires_at", f.s.Now()).Error)
+		_, err = f.s.CompleteOIDC(context.Background(), state, browser, "fixture-code", "", fixtureIP)
+		wantCode(t, err, "oauth_failed")
+
+		t.Run("concurrent first login uses one binding", func(t *testing.T) {
+			identity := oidcIdentity{
+				Issuer: issuer, Subject: "subject-concurrent", Email: f.u[2].Email, EmailVerified: true,
+			}
+			type result struct {
+				session Session
+				err     error
+			}
+			start, results := make(chan struct{}), make(chan result, 2)
+			for range 2 {
+				s := New(db, c, catalog)
+				s.Now = f.s.Now
+				s.oidc = &fakeOIDC{identity: identity}
+				state, browser := begin(s)
+				go func() {
+					<-start
+					ctx := context.Background()
+					login, err := s.CompleteOIDC(ctx, state, browser, "fixture-code", "", fixtureIP)
+					if err != nil {
+						results <- result{err: err}
+						return
+					}
+					session, err := s.Authenticate(ctx, login.SessionToken)
+					results <- result{session: session, err: err}
+				}()
+			}
+			close(start)
+			for range 2 {
+				got := <-results
+				must(t, got.err)
+				if got.session.UserID != f.u[2].ID {
+					t.Fatal("concurrent first login used a different account")
+				}
+			}
+		})
 	})
 	ctx := context.Background()
 	t.Run("page resources are minimal and calendars are selected explicitly", func(t *testing.T) {

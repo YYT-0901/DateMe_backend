@@ -155,7 +155,7 @@ func (s *Service) derive(ctx context.Context, password string, salt []byte) ([]b
 	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 1, 32), nil
 }
 func (s *Service) hashPassword(ctx context.Context, password string) (string, error) {
-	if utf8.RuneCountInString(password) < 10 || len(password) > 256 {
+	if utf8.RuneCountInString(password) < 6 || len(password) > 256 {
 		return "", bad("invalid_password")
 	}
 	salt := make([]byte, 16)
@@ -190,6 +190,26 @@ func (s *Service) newSession(tx *gorm.DB, user string) (string, error) {
 	row := Session{ID: digest(token), UserID: user, CSRF: randomToken(32), ExpiresAt: s.Now().Add(7 * 24 * time.Hour)}
 	return token, tx.Create(&row).Error
 }
+
+func registrationName(value string) (string, error) {
+	name := strings.TrimSpace(value)
+	if name == "" || utf8.RuneCountInString(name) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", bad("invalid_name")
+	}
+	return name, nil
+}
+
+func (s *Service) createUser(tx *gorm.DB, email, name, passwordHash string) (User, error) {
+	user := User{ID: id(), Email: email, Name: name, PasswordHash: passwordHash, Timezone: "Asia/Shanghai", CreatedAt: s.Now()}
+	if err := tx.Create(&user).Error; err != nil {
+		return User{}, err
+	}
+	if err := saveRule(tx, AvailabilityRule{OwnerID: user.ID, StartMinute: 9 * 60, EndMinute: 21 * 60}); err != nil {
+		return User{}, err
+	}
+	return user, nil
+}
+
 func (s *Service) Register(ctx context.Context, c Command, ip string) (string, error) {
 	if err := s.rateLimit(ctx, "register-ip:"+ip, 20, time.Hour, 0); err != nil {
 		return "", err
@@ -198,9 +218,9 @@ func (s *Service) Register(ctx context.Context, c Command, ip string) (string, e
 	if err != nil {
 		return "", err
 	}
-	name := strings.TrimSpace(c.Name)
-	if name == "" || utf8.RuneCountInString(name) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return "", bad("invalid_name")
+	name, err := registrationName(c.Name)
+	if err != nil {
+		return "", err
 	}
 	password, err := s.hashPassword(ctx, c.Password)
 	if err != nil {
@@ -215,14 +235,10 @@ func (s *Service) Register(ctx context.Context, c Command, ip string) (string, e
 		if count > 0 {
 			return bad("account_exists")
 		}
-		u := User{ID: id(), Email: email, Name: name, PasswordHash: password, Timezone: "Asia/Shanghai", CreatedAt: s.Now()}
-		if err := tx.Create(&u).Error; err != nil {
+		u, err := s.createUser(tx, email, name, password)
+		if err != nil {
 			return err
 		}
-		if err := saveRule(tx, AvailabilityRule{OwnerID: u.ID, StartMinute: 9 * 60, EndMinute: 21 * 60}); err != nil {
-			return err
-		}
-		var err error
 		token, err = s.newSession(tx, u.ID)
 		return err
 	})

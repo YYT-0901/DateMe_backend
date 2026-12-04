@@ -20,7 +20,7 @@
 
 ## 认证与权限
 
-密码使用 [Go x/crypto Argon2id](https://pkg.go.dev/golang.org/x/crypto@v0.59.0/argon2)（固定 v0.59.0，Go 1.26 兼容）：64MiB、3 次、并行度 1、随机盐 16 字节、输出 32 字节，哈希并发上限 2。密码至少 10 字符，最多 256 字节。OTP 为随机 6 位、10 分钟、至多 5 次、绑定邮箱/用途/challenge，保存带 APP_SECRET 的 HMAC，消费后清空哈希。发码有邮箱/IP 持久限流及 60 秒重发冷却；注册和密码登录也限流。没有密码恢复功能。
+密码使用 [Go x/crypto Argon2id](https://pkg.go.dev/golang.org/x/crypto@v0.59.0/argon2)（固定 v0.59.0，Go 1.26 兼容）：64MiB、3 次、并行度 1、随机盐 16 字节、输出 32 字节，哈希并发上限 2。v1.12.1 起，注册密码至少 6 字符，最多 256 字节。OTP 为随机 6 位、10 分钟、至多 5 次、绑定邮箱/用途/challenge，保存带 APP_SECRET 的 HMAC，消费后清空哈希。发码有邮箱/IP 持久限流及 60 秒重发冷却；注册和密码登录也限流。没有密码恢复功能。
 
 会话为随机 opaque token，数据库只存摘要；7 天，HttpOnly/SameSite=Lax，远程配置强制 Secure/HTTPS。已登录 POST 需 CSRF token，校验 Origin；不信任转发来的客户端 IP；JSON 请求体上限 32KiB。名称 80、活动标题 200、地点 500、备注 4000、申请原因 1000 字符，是首版输入边界。
 

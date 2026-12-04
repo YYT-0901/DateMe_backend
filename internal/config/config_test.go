@@ -28,6 +28,30 @@ func TestAssistantConfiguration(t *testing.T) {
 	}
 }
 
+func TestOIDCConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name, issuer, id, secret, provider string
+		invalid                            bool
+	}{
+		{"disabled", "", "", "", "OpenID Connect", false},
+		{"HTTPS provider", "https://accounts.example.test/tenant", "client", "secret", "Example", false},
+		{"loopback provider", "http://127.0.0.1:9000", "client", "secret", "Local", false},
+		{"partial configuration", "https://accounts.example.test", "client", "", "Example", true},
+		{"remote cleartext", "http://accounts.example.test", "client", "secret", "Example", true},
+		{"URL credentials", "https://user:password@accounts.example.test", "client", "secret", "Example", true},
+		{"query", "https://accounts.example.test?tenant=private", "client", "secret", "Example", true},
+		{"credential header injection", "https://accounts.example.test", "client\r\nX-Extra: value", "secret", "Example", true},
+		{"empty provider name", "https://accounts.example.test", "client", "secret", " ", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Config{OIDCIssuerURL: tc.issuer, OIDCClientID: tc.id, OIDCClientSecret: tc.secret, OIDCProviderName: tc.provider}
+			if (c.validateOIDC() != nil) != tc.invalid {
+				t.Fatal("unexpected OIDC configuration validation")
+			}
+		})
+	}
+}
+
 func TestConfigurationBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

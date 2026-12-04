@@ -12,6 +12,7 @@
 | MYSQL_HOST/PORT/DATABASE/USER/PASSWORD/TLS | 普通启动必需；远程TLS=true；UTC/utf8mb4池在database/mysql.go |
 | APP_SECRET | 至少32字节，验证码HMAC所需；本地生成，不提交、不轮换重启 |
 | COOKIE_SECURE | 远程true，回环HTTP开发false |
+| OIDC_ISSUER_URL/CLIENT_ID/CLIENT_SECRET/PROVIDER_NAME | Optional single-provider OpenID Connect email login; the first three must be configured together and the exact callback is derived from PUBLIC_URL |
 | AI_TRUST_NGROK_PROXY | Trust a local ngrok agent for AI endpoints. Requires a loopback IP, an HTTPS public origin, and Secure cookies. See `internal/config/config.go` and `internal/httpserver/agent.go`. |
 | SMTP_HOST/PORT/FROM/TLS/USER/PASSWORD | 默认回环Mailpit1025；远程TLS或STARTTLS验证证书 |
 | MYSQL_ROOT_PASSWORD | 可选Compose建库用，应用不读 |
@@ -19,4 +20,7 @@
 
 本机独立MySQL127.0.0.1:13316，.local/mysql-data；dateme为正常空业务库，dateme_test/dateme_e2e_test为合成联调，dateme_service_test为可清理fixture集成。正常账号无DDL、测试库权限独立，不连接团队生产数据。
 
-migrations/0001_initial.sql已应用，启动仅Check。无AutoMigrate。地区/默认可见性是用户表配置，由偏好界面改，不是.env。外部TLS数据库路径未实测。
+Schema version 5 includes OAuth login transactions, identity bindings, and
+expiring registration records. Startup checks the schema version. Region and
+default visibility are user preferences. External TLS database access remains
+untested.

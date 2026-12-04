@@ -68,6 +68,9 @@ func TestFrontendBuild(t *testing.T) {
 		{"GET", "/api/friends", http.StatusUnauthorized, "unauthenticated"},
 		{"GET", "/api/notifications", http.StatusUnauthorized, "unauthenticated"},
 		{"GET", "/api/settings", http.StatusUnauthorized, "unauthenticated"},
+		{"GET", "/api/auth/methods", http.StatusOK, `"oidc":null`},
+		{"GET", "/api/auth/oidc/start", http.StatusSeeOther, ""},
+		{"GET", "/api/auth/oidc/callback", http.StatusSeeOther, ""},
 		{"GET", "/api/state", http.StatusMethodNotAllowed, ""},
 		{"GET", "/healthz", http.StatusOK, "alive"},
 		{"GET", "/not-found", http.StatusNotFound, ""},
@@ -80,6 +83,51 @@ func TestFrontendBuild(t *testing.T) {
 		}
 		if w.Header().Get("Content-Security-Policy") == "" {
 			t.Error("missing content policy")
+		}
+	}
+}
+
+func TestFrontendServesRebuiltAssets(t *testing.T) {
+	frontend := fstest.MapFS{
+		"index.html":    {Data: []byte(`<script src="/assets/old.js"></script>`)},
+		"assets/old.js": {Data: []byte("console.log('old')")},
+	}
+	h, err := New(nil, nil, frontend)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	delete(frontend, "index.html")
+	delete(frontend, "assets/old.js")
+	duringBuild := httptest.NewRecorder()
+	h.ServeHTTP(duringBuild, httptest.NewRequest(http.MethodGet, "/", nil))
+	if duringBuild.Code != http.StatusServiceUnavailable {
+		t.Fatalf("during build: got %d %s", duringBuild.Code, duringBuild.Body.String())
+	}
+
+	frontend["assets/new.js"] = &fstest.MapFile{Data: []byte("console.log('new')")}
+	frontend["assets/new.css"] = &fstest.MapFile{Data: []byte("body { color: black }")}
+	frontend["index.html"] = &fstest.MapFile{Data: []byte(`<script src="/assets/new.js"></script><link rel="stylesheet" href="/assets/new.css">`)}
+
+	for _, path := range []string{"/", "/settings"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "/assets/new.js") ||
+			!strings.Contains(w.Body.String(), "/assets/new.css") || strings.Contains(w.Body.String(), "/assets/old.js") {
+			t.Errorf("%s: got %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	for _, asset := range []struct {
+		path string
+		mime string
+	}{
+		{"/assets/new.js", "javascript"},
+		{"/assets/new.css", "text/css"},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, asset.path, nil))
+		if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), asset.mime) {
+			t.Errorf("%s: got %d with Content-Type %q", asset.path, w.Code, w.Header().Get("Content-Type"))
 		}
 	}
 }

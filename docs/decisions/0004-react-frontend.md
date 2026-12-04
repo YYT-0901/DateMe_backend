@@ -18,4 +18,7 @@ The Go binary can serve API-only workflows without the sibling build. The root
 then responds with `frontend_not_configured`. A configured build must have an
 `index.html`. The build serves index and regular files under `/assets/` from
 the supplied directory. Runtime config may point to a deployed build via
-`-frontend`. Frontend changes require a fresh build and production restart.
+`-frontend`. The server reads `index.html` on each page request so an in-place
+rebuild can publish new asset names to the browser. If the index is temporarily
+absent during the build, page requests receive 503. Restart Go to attach to a
+new or replaced build directory.

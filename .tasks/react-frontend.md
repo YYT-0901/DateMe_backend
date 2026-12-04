@@ -22,3 +22,15 @@ start used the Vite proxy and included the matching Origin and CSRF header.
 The seeded check did not exercise database transactions or email delivery.
 The live MySQL and Mailpit regression remains pending because those services
 were unavailable in this workspace session.
+
+## In-place rebuild follow-up
+
+On 2026-12-04, the server on port 8080 was still serving the index it had read
+at startup. The old hashed assets returned 404 while the current files in
+`DateMe_frontend/dist` returned 200. The HTTP handler now reads the index
+from the configured build directory on each request.
+
+Backend checks and build passed. The HTTP regression covers an index missing
+during a rebuild and both page routes serving the new index after publication.
+A separate loopback preview served the current Vite build and returned 200
+with JavaScript and CSS content types for its entry assets.

@@ -1,5 +1,7 @@
 # DateMe 任务入口
 
+- [OpenID Connect email login v1.12.1](oauth-login-v1.12.1.md): verified-email login, stable provider identity binding, migration, UI, and verification.
+
 - [日历精灵 v1.11.3](calendar-sprite-v1.11.3.md)：内置系统问答、授权数据查询、聊天操作卡片与服务端模型配置。
 
 - [Page-resource API split](page-resource-api.md) tracks REQ-022 lazy page loading and single-member calendar reads.

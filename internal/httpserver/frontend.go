@@ -14,11 +14,15 @@ func registerFrontend(mux *http.ServeMux, frontend fs.FS) error {
 		writeJSON(w, http.StatusServiceUnavailable, "frontend_not_configured")
 	}
 	if frontend != nil {
-		index, err := fs.ReadFile(frontend, "index.html")
-		if err != nil {
+		if _, err := fs.ReadFile(frontend, "index.html"); err != nil {
 			return fmt.Errorf("read frontend index: %w", err)
 		}
 		serveIndex = func(w http.ResponseWriter, r *http.Request) {
+			index, err := fs.ReadFile(frontend, "index.html")
+			if err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, "frontend_unavailable")
+				return
+			}
 			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
 		}
 	}

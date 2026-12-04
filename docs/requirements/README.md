@@ -1,6 +1,7 @@
 # DateMe 需求入口
 
 - [日历精灵 v1.11.3](calendar-sprite-v1.11.3.md)：内置聊天、系统知识、日程等确认操作和 `.env` 模型配置。
+- [OpenID Connect email login v1.12.1](oauth-login-v1.12.1.md): optional verified-email login through one configured identity provider.
 
 - 当前基线：[project.md](project.md)，保留来源/确认状态/验收映射。
 - 功能版本：[AI Integration v1.11.1](ai-integration-v1.11.1.md)，包含个人访问令牌、版本化 REST API 与可下载 Skill。

@@ -13,6 +13,7 @@ import (
 type Config struct {
 	AssistantAPIKey, AssistantBaseURL, AssistantModel                              string
 	AssistantTimeoutSeconds, AssistantRateLimit                                    int
+	OIDCIssuerURL, OIDCClientID, OIDCClientSecret, OIDCProviderName                string
 	HTTPAddr                                                                       string
 	MySQLHost                                                                      string
 	MySQLPort                                                                      string
@@ -39,6 +40,9 @@ type Config struct {
 // not require an SMTP transport or session/verification secret.
 func (c Config) ValidateApp() error {
 	if err := c.validateAssistant(); err != nil {
+		return err
+	}
+	if err := c.validateOIDC(); err != nil {
 		return err
 	}
 	if len(c.AppSecret) < 32 {
@@ -95,6 +99,10 @@ func Load(preview bool) (Config, error) {
 		AssistantModel:          os.Getenv("AI_MODEL"),
 		AssistantTimeoutSeconds: 40,
 		AssistantRateLimit:      10,
+		OIDCIssuerURL:           os.Getenv("OIDC_ISSUER_URL"),
+		OIDCClientID:            os.Getenv("OIDC_CLIENT_ID"),
+		OIDCClientSecret:        os.Getenv("OIDC_CLIENT_SECRET"),
+		OIDCProviderName:        value("OIDC_PROVIDER_NAME", "OpenID Connect"),
 		HTTPAddr:                value("HTTP_ADDR", "127.0.0.1:8080"),
 		MySQLHost:               value("MYSQL_HOST", "127.0.0.1"),
 		MySQLPort:               value("MYSQL_PORT", "3306"),
@@ -155,6 +163,37 @@ func Load(preview bool) (Config, error) {
 		return Config{}, errors.New("remote MySQL connections require MYSQL_TLS=true")
 	}
 	return c, nil
+}
+
+func (c Config) OIDCEnabled() bool {
+	return c.OIDCIssuerURL != "" && c.OIDCClientID != "" && c.OIDCClientSecret != ""
+}
+
+func (c Config) validateOIDC() error {
+	configured := c.OIDCIssuerURL != "" || c.OIDCClientID != "" || c.OIDCClientSecret != ""
+	if !configured {
+		return nil
+	}
+	if !c.OIDCEnabled() {
+		return errors.New("OIDC_ISSUER_URL, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET must all be configured")
+	}
+	u, err := url.Parse(c.OIDCIssuerURL)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("OIDC_ISSUER_URL must be an issuer URL without credentials, query or fragment")
+	}
+	ip := net.ParseIP(u.Hostname())
+	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || ip != nil && ip.IsLoopback())) {
+		return errors.New("OIDC_ISSUER_URL requires HTTPS except on loopback")
+	}
+	if strings.TrimSpace(c.OIDCClientID) == "" || strings.TrimSpace(c.OIDCClientSecret) == "" ||
+		strings.ContainsAny(c.OIDCClientID+c.OIDCClientSecret, "\r\n") {
+		return errors.New("OIDC client credentials must be non-empty and contain no line breaks")
+	}
+	name := strings.TrimSpace(c.OIDCProviderName)
+	if name == "" || len(name) > 80 || strings.IndexFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return errors.New("OIDC_PROVIDER_NAME must be 1..80 printable characters")
+	}
+	return nil
 }
 
 func (c Config) validateAssistant() error {
