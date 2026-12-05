@@ -55,7 +55,8 @@ func (s *Service) invite(ctx context.Context, user string, c Command) error {
 		if err := tx.Where(&User{ID: user}).Take(&actor).Error; err != nil {
 			return err
 		}
-		return s.queueMail(tx, recipient.Email, "invite_subject", s.message("invite_body", map[string]any{"Name": actor.Name, "URL": s.Config.PublicURL + "/#friends"}), "invite", row.ID, Pending)
+		lang := LanguageFromContext(ctx)
+		return s.queueMailFor(tx, lang, recipient.Email, "invite_subject", s.messageFor(lang, "invite_body", map[string]any{"Name": actor.Name, "URL": s.Config.PublicURL + "/#friends"}), "invite", row.ID, Pending)
 	})
 }
 func (s *Service) replyInvite(ctx context.Context, user string, c Command) error {

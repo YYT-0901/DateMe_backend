@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"dateme/internal/config"
+	"dateme/web"
 	driver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -76,12 +77,19 @@ type Service struct {
 	DB            *gorm.DB
 	Config        config.Config
 	Text          map[string]string
+	Catalogs      map[string]map[string]string
 	Now           func() time.Time
 	passwordSlots chan struct{}
 }
 
 func New(db *gorm.DB, c config.Config, text map[string]string) *Service {
-	s := &Service{DB: db, Config: c, Text: text, Now: func() time.Time { return time.Now().UTC() }, passwordSlots: make(chan struct{}, 2),
+	catalogs := map[string]map[string]string{DefaultLanguage: text}
+	if embedded, err := web.Catalogs(); err == nil {
+		if en, ok := embedded[EnglishLanguage]; ok {
+			catalogs[EnglishLanguage] = en
+		}
+	}
+	s := &Service{DB: db, Config: c, Text: text, Catalogs: catalogs, Now: func() time.Time { return time.Now().UTC() }, passwordSlots: make(chan struct{}, 2),
 		assistantHTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if c.OIDCEnabled() {
 		s.oidc = newRemoteOIDC(c)
@@ -93,7 +101,7 @@ func New(db *gorm.DB, c config.Config, text map[string]string) *Service {
 // third participant. Retry the entire rolled-back transaction, never one query.
 func (s *Service) transaction(ctx context.Context, fn func(*gorm.DB) error) error {
 	if tx, ok := ctx.Value(agentTxKey{}).(*gorm.DB); ok {
-		return fn(tx.Session(&gorm.Session{NewDB: true}))
+		return fn(tx.Session(&gorm.Session{NewDB: true, Context: ctx}))
 	}
 	return s.runTransaction(ctx, fn, nil)
 }

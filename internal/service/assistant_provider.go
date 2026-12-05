@@ -55,13 +55,17 @@ func validateAssistantMessages(messages []AssistantMessage) error {
 }
 
 func (s *Service) assistantCompletion(ctx context.Context, messages []assistantMessage) (assistantMessage, error) {
-	return s.assistantComplete(ctx, messages, nil)
+	return s.assistantCompleteForLang(ctx, DefaultLanguage, messages, nil)
 }
 
 func (s *Service) assistantComplete(ctx context.Context, messages []assistantMessage, emit func(string) error) (assistantMessage, error) {
+	return s.assistantCompleteForLang(ctx, DefaultLanguage, messages, emit)
+}
+
+func (s *Service) assistantCompleteForLang(ctx context.Context, lang string, messages []assistantMessage, emit func(string) error) (assistantMessage, error) {
 	payload, err := json.Marshal(map[string]any{
 		"model": s.Config.AssistantModel, "messages": messages,
-		"tools": assistantTools(), "tool_choice": "auto", "parallel_tool_calls": false,
+		"tools": assistantToolsFor(lang), "tool_choice": "auto", "parallel_tool_calls": false,
 		"stream": emit != nil,
 	})
 	if err != nil {

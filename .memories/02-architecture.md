@@ -20,3 +20,11 @@ existing user receives a first-party session at the callback. For a new user,
 `oauth_registration.go` exchanges an expiring registration cookie and
 the chosen password and display name for an account and session. Migrations
 0004 and 0005 define the related tables.
+
+`language.go` provides stateless per-request language resolution (`zh-CN` / `en`,
+default `zh-CN`) via `context.Context` populated from the `X-DateMe-Language`
+HTTP header in `httpserver/server.go`; language preference is stored in browser
+`localStorage` rather than MySQL (no new migration). `web.Catalogs()` embeds
+`web/messages/zh-CN.json` and `web/messages/en.json`, and
+`web.AssistantKnowledgeFor(lang)` selects between `web/assistant.md` and
+`web/assistant.en.md`.

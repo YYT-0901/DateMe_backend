@@ -48,6 +48,9 @@ func New(ping PingFunc, backend *service.Service, frontend fs.FS) (http.Handler,
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("Cache-Control", "no-store")
+		if lang, ok := service.NormalizeLanguage(r.Header.Get("X-DateMe-Language")); ok {
+			r = r.WithContext(service.WithLanguage(r.Context(), lang))
+		}
 		if r.URL.Path == agentBase || strings.HasPrefix(r.URL.Path, agentBase+"/") {
 			agent.ServeHTTP(w, r)
 		} else {

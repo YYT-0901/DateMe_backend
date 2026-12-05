@@ -84,6 +84,7 @@ func (s *Service) sendCode(ctx context.Context, c Command, ip, binding string) (
 	code := fmt.Sprintf("%06d", n.Int64())
 	v := Verification{ID: randomToken(32), Email: email, Purpose: c.Purpose, ExpiresAt: s.Now().Add(10 * time.Minute), CreatedAt: s.Now()}
 	v.CodeHash = s.boundCodeHash(v, code, binding)
+	lang := LanguageFromContext(ctx)
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&v).Error; err != nil {
 			return err
@@ -97,7 +98,7 @@ func (s *Service) sendCode(ctx context.Context, c Command, ip, binding string) (
 				return nil
 			}
 		}
-		return s.queueMail(tx, email, "auth_subject", s.message("auth_body", map[string]any{"Code": code}), "auth", v.ID, "")
+		return s.queueMailFor(tx, lang, email, "auth_subject", s.messageFor(lang, "auth_body", map[string]any{"Code": code}), "auth", v.ID, "")
 	})
 	return v.ID, err
 }

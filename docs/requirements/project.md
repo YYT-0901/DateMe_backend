@@ -79,6 +79,7 @@
 | REQ-021 | 持久化修改请求、审批后正式版本链，U6/R2 | 未批准不覆盖正式版；同意后可从新版本追溯旧版本与本次批准 | 修改字段/角色、多请求竞争 |
 | REQ-022 | 页面仅读取当前展示所需数据，2026-11-29 用户补充 | 首页只含会话、成员名称和三类待处理计数；选择好友后只查该好友当周日历；预约、好友、消息和设置内容进入对应页面后再查 | 大规模列表的分页阈值与缓存策略 |
 | REQ-023 | Optional OpenID Connect login and registration, requested for v1.12.1 | Existing accounts sign in directly. New users with an authoritative verified email set a display name and password before DateMe creates the account and provider binding. | Provider credentials, public callback reachability, and live acceptance |
+| REQ-024 | Language switch button and English (`en`) system language, requested for v1.12.2 | Users can switch between Simplified Chinese (`zh-CN`, default) and English (`en`) via the topbar button (before and after sign-in) or Preferences. Language preference is stored in browser `localStorage` (not on the server) and sent per request via `X-DateMe-Language` to localize UI, dates, error messages, busy/region/reason DTOs, request-triggered emails/notices, and the calendar sprite. | Additional languages beyond `zh-CN` and `en` |
 
 ## 首版整体验收
 

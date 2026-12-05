@@ -146,3 +146,21 @@ func TestFrontendDisabled(t *testing.T) {
 		t.Fatal("accepted frontend build missing index.html")
 	}
 }
+
+func TestRequestLanguageHeader(t *testing.T) {
+	h, err := New(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, header := range []string{"", "zh-CN", "en", "fr"} {
+		r := httptest.NewRequest("GET", "/healthz", nil)
+		if header != "" {
+			r.Header.Set("X-DateMe-Language", header)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("header %q returned %d", header, w.Code)
+		}
+	}
+}

@@ -13,14 +13,14 @@ import (
 
 func instant(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
-func (s *Service) personDTO(u User) map[string]any {
+func (s *Service) personDTO(u User, lang string) map[string]any {
 	r, _ := utf8.DecodeRuneInString(u.Name)
 	colors := []string{"", "lilac", "peach", "blue", "rose"}
 	color := 0
 	for _, c := range u.ID {
 		color += int(c)
 	}
-	region := s.Text["zone_"+u.Timezone]
+	region := s.textFor(lang, "zone_"+u.Timezone)
 	if region == "" {
 		region = u.Timezone
 	}
@@ -143,6 +143,7 @@ func (s *Service) Calendar(ctx context.Context, viewer, owner, week string) (map
 		if err := tx.Where(&User{ID: owner}).Take(&target).Error; err != nil {
 			return notFound(err)
 		}
+		lang := LanguageFromContext(ctx)
 		start, end, err := weekRange(s.Now(), current.Timezone, week)
 		if err != nil {
 			return err
@@ -162,7 +163,7 @@ func (s *Service) Calendar(ctx context.Context, viewer, owner, week string) (map
 		}
 		activityDTOs := make([]any, 0, len(activities))
 		for _, activity := range activities {
-			projection, err := s.activityDTO(tx, activity.Activity, viewer, owner)
+			projection, err := s.activityDTO(tx, activity.Activity, viewer, owner, lang)
 			if err != nil {
 				return err
 			}
@@ -197,7 +198,7 @@ func (s *Service) Calendar(ctx context.Context, viewer, owner, week string) (map
 				if err != nil {
 					return err
 				}
-				result["nextBooking"] = s.bookingSummary(next, revisions[next.ID])
+				result["nextBooking"] = s.bookingSummary(next, revisions[next.ID], lang)
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
@@ -207,10 +208,10 @@ func (s *Service) Calendar(ctx context.Context, viewer, owner, week string) (map
 	return result, err
 }
 
-func (s *Service) bookingSummary(b Booking, revision uint) map[string]any {
+func (s *Service) bookingSummary(b Booking, revision uint, lang string) map[string]any {
 	reason := ""
 	if b.Reason != "" {
-		reason = s.Text["reason_"+b.Reason]
+		reason = s.textFor(lang, "reason_"+b.Reason)
 	}
 	return map[string]any{"id": b.ID, "owner": b.OwnerID, "requester": b.RequesterID, "title": b.Title,
 		"place": b.Place, "start": instant(b.StartsAt), "end": instant(b.EndsAt), "status": b.Status,
@@ -235,6 +236,7 @@ func bookingRevisions(tx *gorm.DB, bookingIDs []string) (map[string]uint, error)
 
 func (s *Service) Bookings(ctx context.Context, user string) (map[string]any, error) {
 	result := map[string]any{"bookings": []any{}, "proposals": []any{}}
+	lang := LanguageFromContext(ctx)
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var bookings []Booking
 		if err := tx.Where("owner_id = ? OR requester_id = ?", user, user).Order("created_at DESC, id").Find(&bookings).Error; err != nil {
@@ -250,7 +252,7 @@ func (s *Service) Bookings(ctx context.Context, user string) (map[string]any, er
 		}
 		bookingDTOs := make([]any, 0, len(bookings))
 		for _, booking := range bookings {
-			bookingDTOs = append(bookingDTOs, s.bookingSummary(booking, revisions[booking.ID]))
+			bookingDTOs = append(bookingDTOs, s.bookingSummary(booking, revisions[booking.ID], lang))
 		}
 		result["bookings"] = bookingDTOs
 
@@ -270,6 +272,7 @@ func (s *Service) Bookings(ctx context.Context, user string) (map[string]any, er
 
 func (s *Service) Friends(ctx context.Context, user string) (map[string]any, error) {
 	result := map[string]any{"friends": []any{}, "people": []any{}, "invitations": []any{}}
+	lang := LanguageFromContext(ctx)
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		friendIDs, err := friends(tx, user)
 		if err != nil {
@@ -283,7 +286,7 @@ func (s *Service) Friends(ctx context.Context, user string) (map[string]any, err
 		}
 		friendDTOs := make([]any, 0, len(friendRows))
 		for _, friend := range friendRows {
-			friendDTOs = append(friendDTOs, s.personDTO(friend))
+			friendDTOs = append(friendDTOs, s.personDTO(friend, lang))
 		}
 		result["friends"] = friendDTOs
 
@@ -336,6 +339,7 @@ func (s *Service) Notifications(ctx context.Context, user string) ([]any, error)
 
 func (s *Service) Settings(ctx context.Context, user string) (map[string]any, error) {
 	result := map[string]any{}
+	lang := LanguageFromContext(ctx)
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current User
 		if err := tx.Where(&User{ID: user}).Take(&current).Error; err != nil {
@@ -345,14 +349,14 @@ func (s *Service) Settings(ctx context.Context, user string) (map[string]any, er
 		if err != nil {
 			return err
 		}
-		result["person"] = s.personDTO(current)
+		result["person"] = s.personDTO(current, lang)
 		result["preferences"] = preferences
 		return nil
 	}, &sql.TxOptions{ReadOnly: true})
 	return result, err
 }
 
-func (s *Service) activityDTO(tx *gorm.DB, a Activity, viewer, calendarOwner string) (map[string]any, error) {
+func (s *Service) activityDTO(tx *gorm.DB, a Activity, viewer, calendarOwner, lang string) (map[string]any, error) {
 	displayID := a.ID
 	if a.BookingID != nil {
 		displayID = "activity-" + *a.BookingID
@@ -376,7 +380,7 @@ func (s *Service) activityDTO(tx *gorm.DB, a Activity, viewer, calendarOwner str
 		if a.PublishName {
 			dto["title"] = a.PublicName
 		} else {
-			dto["title"] = s.Text["busy"]
+			dto["title"] = s.textFor(lang, "busy")
 		}
 		return dto, nil
 	}
@@ -397,7 +401,7 @@ func (s *Service) activityDTO(tx *gorm.DB, a Activity, viewer, calendarOwner str
 	return dto, nil
 }
 
-func (s *Service) bookingDTO(tx *gorm.DB, b Booking, viewer string) (map[string]any, error) {
+func (s *Service) bookingDTO(tx *gorm.DB, b Booking, viewer, lang string) (map[string]any, error) {
 	var versions []BookingVersion
 	if err := tx.Where(&BookingVersion{BookingID: b.ID}).Order("number").Find(&versions).Error; err != nil {
 		return nil, err
@@ -410,7 +414,7 @@ func (s *Service) bookingDTO(tx *gorm.DB, b Booking, viewer string) (map[string]
 	}
 	dto := map[string]any{"id": b.ID, "owner": b.OwnerID, "requester": b.RequesterID, "title": b.Title, "place": b.Place, "notes": b.Notes, "start": instant(b.StartsAt), "end": instant(b.EndsAt), "status": b.Status, "reason": "", "revision": revision, "versions": versionDTO, "publishName": false, "publicName": "", "detailUsers": []string{b.RequesterID}}
 	if b.Reason != "" {
-		dto["reason"] = s.Text["reason_"+b.Reason]
+		dto["reason"] = s.textFor(lang, "reason_"+b.Reason)
 	}
 	var a Activity
 	err := tx.Where("booking_id = ?", b.ID).Take(&a).Error
@@ -448,7 +452,7 @@ func (s *Service) BookingDetail(ctx context.Context, user, bookingID string) (ma
 			return denied()
 		}
 		var err error
-		result, err = s.bookingDTO(tx, b, user)
+		result, err = s.bookingDTO(tx, b, user, LanguageFromContext(ctx))
 		if err != nil {
 			return err
 		}

@@ -11,7 +11,7 @@
 | internal/service/integration_test.go | 真实MySQL业务与并发回归 |
 | internal/httpserver/ | 页面路由、API、鉴权与CSRF边界 |
 | 同级 DateMe_frontend/src/ | React 组件、业务界面、类型化 API 与设计令牌 |
-| web/messages/zh-CN.json、web/skill/ | 服务端邮件和通知文案、Agent Skill 源文件 |
+| web/messages/*.json、web/assistant*.md、web/skill/ | 服务端中英文邮件/通知文案、中英文精灵知识、Agent Skill 源文件 |
 | migrations/ | 显式SQL、schema执行器 |
 | scripts/、Makefile、compose.yaml | 运行、检查、原生依赖/可选容器、联调 |
 | docs/、.agents/、.memories/、.tasks/ | 需求/ADR/协作/知识/证据 |

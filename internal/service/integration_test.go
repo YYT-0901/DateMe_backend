@@ -606,7 +606,7 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		}
 		var a Activity
 		must(t, db.Where("booking_id = ?", b.ID).Take(&a).Error)
-		hidden, err := f.s.activityDTO(db, a, f.u[3].ID, b.RequesterID)
+		hidden, err := f.s.activityDTO(db, a, f.u[3].ID, b.RequesterID, DefaultLanguage)
 		must(t, err)
 		for _, key := range []string{"place", "notes", "requester", "bookingId", "detailUsers"} {
 			if _, ok := hidden[key]; ok {
@@ -616,7 +616,7 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		if hidden["owner"] != b.RequesterID || hidden["id"] == "activity-"+b.ID {
 			t.Fatal("busy projection revealed another participant")
 		}
-		dto, err := f.s.bookingDTO(db, b, b.RequesterID)
+		dto, err := f.s.bookingDTO(db, b, b.RequesterID, DefaultLanguage)
 		must(t, err)
 		if len(dto["detailUsers"].([]string)) != 1 {
 			t.Fatal("requester can see unrelated ACL members")
@@ -627,12 +627,12 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		if _, ok := item["requesterName"]; ok {
 			t.Fatal("name-only projection contains the requester name after grant removal")
 		}
-		shared, err := f.s.activityDTO(db, a, b.RequesterID, b.RequesterID)
+		shared, err := f.s.activityDTO(db, a, b.RequesterID, b.RequesterID, DefaultLanguage)
 		must(t, err)
 		if shared["notes"] != b.Notes {
 			t.Fatal("requester lost mandatory detail access")
 		}
-		published, err := f.s.activityDTO(db, a, f.u[3].ID, b.OwnerID)
+		published, err := f.s.activityDTO(db, a, f.u[3].ID, b.OwnerID, DefaultLanguage)
 		must(t, err)
 		if published["title"] != b.Title {
 			t.Fatal("public name missing")
@@ -837,5 +837,74 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		must(t, f.s.Logout(ctx, session))
 		_, err = f.s.Authenticate(ctx, token)
 		wantCode(t, err, "unauthenticated")
+	})
+
+	t.Run("request context language localizes reads emails and notices without server storage", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		alice, bob := f.u[0], f.u[1]
+		enCtx := WithLanguage(ctx, EnglishLanguage)
+
+		settingsEN, err := f.s.Settings(enCtx, alice.ID)
+		must(t, err)
+		settingsZH, err := f.s.Settings(ctx, alice.ID)
+		must(t, err)
+		if settingsEN["person"].(map[string]any)["region"] != "Shanghai" ||
+			settingsZH["person"].(map[string]any)["region"] != "上海" {
+			t.Fatalf("settings region not localized by request language: en=%#v zh=%#v", settingsEN["person"], settingsZH["person"])
+		}
+		friendsEN, err := f.s.Friends(enCtx, alice.ID)
+		must(t, err)
+		if friendsEN["friends"].([]any)[0].(map[string]any)["region"] != "Shanghai" {
+			t.Fatalf("friends region was not localized: %#v", friendsEN["friends"])
+		}
+
+		start, err := time.Parse(time.RFC3339, "2030-06-03T10:00:00+08:00")
+		must(t, err)
+		must(t, f.s.Execute(ctx, bob.ID, "activities", Command{
+			Title: "Private Plan", Start: instant(start), End: instant(start.Add(time.Hour)),
+		}))
+		enCal, err := f.s.Calendar(enCtx, alice.ID, bob.ID, "2030-06-03")
+		must(t, err)
+		if enCal["activities"].([]any)[0].(map[string]any)["title"] != "Busy" {
+			t.Fatalf("expected English busy title, got %#v", enCal["activities"])
+		}
+		zhCal, err := f.s.Calendar(ctx, alice.ID, bob.ID, "2030-06-03")
+		must(t, err)
+		if zhCal["activities"].([]any)[0].(map[string]any)["title"] != "忙碌" {
+			t.Fatalf("expected Chinese busy title, got %#v", zhCal["activities"])
+		}
+
+		cmd := f.command(1, "14:00")
+		must(t, f.s.createBooking(enCtx, alice.ID, cmd))
+		var booking Booking
+		must(t, db.Where(&Booking{ClientKey: cmd.ClientKey, RequesterID: alice.ID}).Take(&booking).Error)
+		var enNotice Notice
+		must(t, db.Where("to_id = ? AND booking_id = ?", alice.ID, booking.ID).Take(&enNotice).Error)
+		if !strings.Contains(enNotice.Title, "submitted a booking request") {
+			t.Fatalf("expected English notice for English request, got %q", enNotice.Title)
+		}
+		var enMail MailTask
+		must(t, db.Where(&MailTask{ID: enNotice.MailID}).Take(&enMail).Error)
+		if enMail.Subject != "DateMe booking update" {
+			t.Fatalf("expected English mail subject, got %q", enMail.Subject)
+		}
+
+		f.s.Now = func() time.Time { return booking.StartsAt }
+		must(t, f.s.Expire(ctx))
+		enDetail, err := f.s.BookingDetail(enCtx, alice.ID, booking.ID)
+		must(t, err)
+		zhDetail, err := f.s.BookingDetail(ctx, alice.ID, booking.ID)
+		must(t, err)
+		if enDetail["reason"] != "Start time passed without confirmation" || zhDetail["reason"] != "到开始时间仍未得到确认" {
+			t.Fatalf("unexpected expired reasons: en=%q zh=%q", enDetail["reason"], zhDetail["reason"])
+		}
+
+		otpID, err := f.s.SendCode(enCtx, Command{Email: alice.Email, Purpose: "login"}, id())
+		must(t, err)
+		var otpMail MailTask
+		must(t, db.Where("kind = ? AND ref_id = ?", "auth", otpID).Take(&otpMail).Error)
+		if otpMail.Subject != "DateMe verification code" {
+			t.Fatalf("expected English OTP email subject, got %q", otpMail.Subject)
+		}
 	})
 }

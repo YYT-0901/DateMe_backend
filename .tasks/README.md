@@ -1,5 +1,7 @@
 # DateMe 任务入口
 
+- [Bilingual language toggle & English support v1.12.2](i18n-english-v1.12.2.md): topbar language switch button, browser-stored language preference (`localStorage`), stateless `X-DateMe-Language` header, English UI & backend catalogs, and verification.
+
 - [OpenID Connect email login v1.12.1](oauth-login-v1.12.1.md): verified-email login, stable provider identity binding, migration, UI, and verification.
 
 - [日历精灵 v1.11.3](calendar-sprite-v1.11.3.md)：内置系统问答、授权数据查询、聊天操作卡片与服务端模型配置。

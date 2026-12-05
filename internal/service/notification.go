@@ -19,7 +19,10 @@ import (
 )
 
 func (s *Service) message(key string, data map[string]any) string {
-	value, ok := s.Text[key]
+	return s.messageFor(DefaultLanguage, key, data)
+}
+func (s *Service) messageFor(lang, key string, data map[string]any) string {
+	value, ok := s.hasText(lang, key)
 	if !ok {
 		panic("message catalog key missing: " + key)
 	}
@@ -34,7 +37,10 @@ func (s *Service) message(key string, data map[string]any) string {
 	return body.String()
 }
 func (s *Service) queueMail(tx *gorm.DB, email, subjectKey, body, kind, ref string, expected Status) error {
-	return tx.Create(&MailTask{ID: id(), ToEmail: email, Subject: s.message(subjectKey, nil), Body: body, Kind: kind, RefID: ref, ExpectedStatus: expected, State: "pending", NextAt: s.Now(), CreatedAt: s.Now()}).Error
+	return s.queueMailFor(tx, DefaultLanguage, email, subjectKey, body, kind, ref, expected)
+}
+func (s *Service) queueMailFor(tx *gorm.DB, lang, email, subjectKey, body, kind, ref string, expected Status) error {
+	return tx.Create(&MailTask{ID: id(), ToEmail: email, Subject: s.messageFor(lang, subjectKey, nil), Body: body, Kind: kind, RefID: ref, ExpectedStatus: expected, State: "pending", NextAt: s.Now(), CreatedAt: s.Now()}).Error
 }
 func (s *Service) emit(tx *gorm.DB, b Booking, event, actor, kind, ref string, expected Status) error {
 	var users []User
@@ -45,6 +51,7 @@ func (s *Service) emit(tx *gorm.DB, b Booking, event, actor, kind, ref string, e
 	for _, u := range users {
 		byID[u.ID] = u
 	}
+	lang := LanguageFromContext(tx.Statement.Context)
 	for _, to := range []string{b.OwnerID, b.RequesterID} {
 		u := byID[to]
 		loc, err := time.LoadLocation(u.Timezone)
@@ -52,14 +59,14 @@ func (s *Service) emit(tx *gorm.DB, b Booking, event, actor, kind, ref string, e
 			loc = time.UTC
 		}
 		data := map[string]any{"Actor": byID[actor].Name, "Title": b.Title, "Start": b.StartsAt.In(loc).Format("2006-01-02 15:04"), "End": b.EndsAt.In(loc).Format("2006-01-02 15:04"), "Timezone": u.Timezone, "URL": s.Config.PublicURL + "/#bookings"}
-		title := s.message("event_"+event, data)
+		title := s.messageFor(lang, "event_"+event, data)
 		data["Event"] = title
-		body := s.message("event_body", data)
-		task := MailTask{ID: id(), ToEmail: u.Email, Subject: s.message("booking_subject", nil), Body: body, Kind: kind, RefID: ref, ExpectedStatus: expected, State: "pending", NextAt: s.Now(), CreatedAt: s.Now()}
+		body := s.messageFor(lang, "event_body", data)
+		task := MailTask{ID: id(), ToEmail: u.Email, Subject: s.messageFor(lang, "booking_subject", nil), Body: body, Kind: kind, RefID: ref, ExpectedStatus: expected, State: "pending", NextAt: s.Now(), CreatedAt: s.Now()}
 		if err := tx.Create(&task).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&Notice{ID: id(), ToID: to, BookingID: &b.ID, Title: title, Body: s.message("notice_body", data), MailID: task.ID, CreatedAt: s.Now()}).Error; err != nil {
+		if err := tx.Create(&Notice{ID: id(), ToID: to, BookingID: &b.ID, Title: title, Body: s.messageFor(lang, "notice_body", data), MailID: task.ID, CreatedAt: s.Now()}).Error; err != nil {
 			return err
 		}
 	}

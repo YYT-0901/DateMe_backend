@@ -62,8 +62,9 @@ func (s *Service) AgentCalendar(ctx context.Context, viewer, owner string, from,
 			Order("starts_at, id").Find(&activities).Error; err != nil {
 			return err
 		}
+		lang := LanguageFromContext(ctx)
 		for _, a := range activities {
-			dto, err := s.activityDTO(tx, a, viewer, owner)
+			dto, err := s.activityDTO(tx, a, viewer, owner, lang)
 			if err != nil {
 				return err
 			}
@@ -162,7 +163,7 @@ func (s *Service) AgentBooking(ctx context.Context, user, id string) (map[string
 			return notFound(err)
 		}
 		var err error
-		result, err = s.bookingDTO(tx, b, user)
+		result, err = s.bookingDTO(tx, b, user, LanguageFromContext(ctx))
 		return err
 	}, &sql.TxOptions{ReadOnly: true})
 	return result, err

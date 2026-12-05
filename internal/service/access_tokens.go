@@ -191,8 +191,9 @@ func (s *Service) emitTokenEvent(tx *gorm.DB, user User, token AccessToken, acti
 	if err := tx.Create(&event).Error; err != nil {
 		return err
 	}
-	title := s.message("token_"+action, nil)
-	body := s.message("token_security_body", nil)
+	lang := LanguageFromContext(tx.Statement.Context)
+	title := s.messageFor(lang, "token_"+action, nil)
+	body := s.messageFor(lang, "token_security_body", nil)
 	task := MailTask{ID: id(), ToEmail: user.Email, Subject: title, Body: body, Kind: "token",
 		RefID: token.ID, State: "pending", NextAt: s.Now(), CreatedAt: s.Now()}
 	if err := tx.Create(&task).Error; err != nil {

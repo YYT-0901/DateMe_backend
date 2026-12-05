@@ -15,11 +15,44 @@ func toolField(kind, description string) map[string]any {
 }
 
 func assistantTools() []any {
+	return assistantToolsFor(DefaultLanguage)
+}
+
+func assistantToolsFor(lang string) []any {
 	tool := func(name, description string, properties map[string]any, required ...string) any {
 		return map[string]any{"type": "function", "function": map[string]any{
 			"name": name, "description": description,
 			"parameters": map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false},
 		}}
+	}
+	if lang == EnglishLanguage {
+		return []any{
+			tool("list_records", "List the user's friends, bookings, or notifications (up to 50 items); pass after with next_cursor to paginate.", map[string]any{
+				"kind":  map[string]any{"type": "string", "enum": []string{"friends", "bookings", "notifications"}},
+				"after": toolField("string", "Previous page next_cursor; omit for the first page"),
+			}, "kind"),
+			tool("read_calendar", "Read the user's or a confirmed friend's calendar with server-side privacy filtering; up to 31 days per call.", map[string]any{
+				"user_id": toolField("string", "Confirmed friend ID; omit for the user's own calendar"),
+				"from":    toolField("string", "Start timestamp in RFC3339 with timezone offset"),
+				"to":      toolField("string", "End timestamp in RFC3339 with timezone offset"),
+			}, "from", "to"),
+			tool("prepare_schedule", "Prepare a pending confirmation card without executing it. Requires explicit title, date, start time, and whole-hour duration; ask first if missing.", map[string]any{
+				"kind":      map[string]any{"type": "string", "enum": []string{"activity", "booking"}},
+				"friend_id": toolField("string", "Required for booking; look up friends first and clarify duplicate names"),
+				"title":     toolField("string", "Explicit activity title from the user"),
+				"day":       toolField("string", "Local date YYYY-MM-DD in the user's timezone"),
+				"time":      toolField("string", "Local 24-hour start time HH:MM in the user's timezone"),
+				"hours":     toolField("integer", "Explicit positive whole number of hours; do not invent"),
+				"place":     toolField("string", "Location; omit if not provided"),
+				"notes":     toolField("string", "Notes; omit if not provided"),
+			}, "kind", "title", "day", "time", "hours"),
+			tool("prepare_availability", "Prepare a pending confirmation card for the user's booking availability. Omit day for daily defaults; include day to override that date. enabled=false closes bookings.", map[string]any{
+				"day":     toolField("string", "Optional YYYY-MM-DD date"),
+				"enabled": toolField("boolean", "Whether bookings are open"),
+				"start":   toolField("string", "Local start time HH:MM; still required when pausing daily defaults"),
+				"end":     toolField("string", "Local end time HH:MM; supports 24:00"),
+			}, "enabled"),
+		}
 	}
 	return []any{
 		tool("list_records", "查询本人好友、本人参与的预约或本人通知，最多50条；next_cursor存在时可用after翻页。", map[string]any{

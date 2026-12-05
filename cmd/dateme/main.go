@@ -75,11 +75,12 @@ func run() error {
 		if err := migrations.Check(ctx, db); err != nil {
 			return err
 		}
-		catalog, err := web.Catalog()
+		catalogs, err := web.Catalogs()
 		if err != nil {
 			return err
 		}
-		application = service.New(db, cfg, catalog)
+		application = service.New(db, cfg, catalogs[service.DefaultLanguage])
+		application.SetCatalogs(catalogs)
 		workerDone = make(chan struct{})
 		go func() { defer close(workerDone); application.RunWorker(ctx) }()
 		defer func() {

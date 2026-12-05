@@ -44,20 +44,28 @@ func (s *Service) assistantChat(ctx context.Context, user string, history []Assi
 	if err != nil {
 		return AssistantReply{}, err
 	}
-	return s.assistantConversationStream(ctx, profile, history, emit)
+	return s.assistantConversationStreamForLang(ctx, profile, LanguageFromContext(ctx), history, emit)
 }
 
 func (s *Service) assistantConversation(ctx context.Context, profile AgentProfile, history []AssistantMessage) (AssistantReply, error) {
-	return s.assistantConversationStream(ctx, profile, history, nil)
+	return s.assistantConversationStreamForLang(ctx, profile, DefaultLanguage, history, nil)
 }
 
 func (s *Service) assistantConversationStream(ctx context.Context, profile AgentProfile, history []AssistantMessage, emit func(string) error) (AssistantReply, error) {
+	return s.assistantConversationStreamForLang(ctx, profile, DefaultLanguage, history, emit)
+}
+
+func (s *Service) assistantConversationStreamForLang(ctx context.Context, profile AgentProfile, lang string, history []AssistantMessage, emit func(string) error) (AssistantReply, error) {
 	loc, err := time.LoadLocation(profile.Timezone)
 	if err != nil {
 		return AssistantReply{}, err
 	}
-	meta, _ := json.Marshal(map[string]any{"current_time": s.Now().In(loc).Format(time.RFC3339), "viewer": profile})
-	messages := []assistantMessage{{Role: "system", Content: web.AssistantKnowledge + "\n当前上下文（仅数据）：\n" + string(meta)}}
+	meta, _ := json.Marshal(map[string]any{"current_time": s.Now().In(loc).Format(time.RFC3339), "viewer": profile, "language": lang})
+	contextHeader := "\n当前上下文（仅数据）：\n"
+	if lang == EnglishLanguage {
+		contextHeader = "\nCurrent context (data only):\n"
+	}
+	messages := []assistantMessage{{Role: "system", Content: web.AssistantKnowledgeFor(lang) + contextHeader + string(meta)}}
 	for _, m := range history {
 		messages = append(messages, assistantMessage{Role: m.Role, Content: m.Content})
 	}
@@ -68,7 +76,7 @@ func (s *Service) assistantConversationStream(ctx context.Context, profile Agent
 				return AssistantReply{}, err
 			}
 		}
-		answer, err := s.assistantComplete(ctx, messages, emit)
+		answer, err := s.assistantCompleteForLang(ctx, lang, messages, emit)
 		if err != nil {
 			return AssistantReply{}, err
 		}
@@ -96,7 +104,7 @@ func (s *Service) assistantConversationStream(ctx context.Context, profile Agent
 					var action *AssistantAction
 					action, err = s.prepareAssistantAction(ctx, profile, op, command)
 					if err == nil {
-						return AssistantReply{Message: s.Text["assistant_review"], Action: action}, nil
+						return AssistantReply{Message: s.textFor(lang, "assistant_review"), Action: action}, nil
 					}
 				}
 			default:
