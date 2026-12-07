@@ -64,6 +64,8 @@ type Command struct {
 	DefaultAvailability *HoursPreference `json:"defaultAvailability"`
 	SystemNotifications *bool            `json:"systemNotifications"`
 	EmailNotifications  *bool            `json:"emailNotifications"`
+	Platform            string           `json:"platform"`
+	Token               string           `json:"token"`
 	createdID           *string
 }
 
@@ -76,6 +78,7 @@ func (c Command) setCreatedID(id string) {
 type Service struct {
 	assistantHTTP *http.Client
 	oidc          oidcAuthenticator
+	fcm           *fcmSender
 	DB            *gorm.DB
 	Config        config.Config
 	Text          map[string]string
@@ -88,6 +91,7 @@ func New(db *gorm.DB, c config.Config, text map[string]string) *Service {
 	s := &Service{DB: db, Config: c, Text: text, Now: func() time.Time { return time.Now().UTC() }, passwordSlots: make(chan struct{}, 2),
 		assistantHTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	s.Realtime = NewRealtimeHub(func() time.Time { return s.Now() })
+	s.fcm = newFCMSender(c, func() time.Time { return s.Now() })
 	if c.OIDCEnabled() {
 		s.oidc = newRemoteOIDC(c)
 	}
@@ -319,6 +323,10 @@ func (s *Service) execute(ctx context.Context, user, action string, c Command) e
 		return s.savePreferences(ctx, user, c)
 	case "preferences/notifications":
 		return s.saveNotificationPreferences(ctx, user, c)
+	case "devices/push":
+		return s.registerPushDevice(ctx, user, c)
+	case "devices/push/delete":
+		return s.unregisterPushDevice(ctx, user, c)
 	case "notifications/read":
 		q := s.businessDB(ctx).Model(&Notice{}).Where(&Notice{ToID: user})
 		if !c.All {

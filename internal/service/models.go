@@ -189,3 +189,29 @@ type MailTask struct {
 	LastError      string
 	CreatedAt      time.Time
 }
+type PushDevice struct {
+	ID        string `gorm:"primaryKey;size:32"`
+	UserID    string
+	Platform  string
+	TokenHash string `gorm:"uniqueIndex"`
+	Token     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+type PushTask struct {
+	ID           string `gorm:"primaryKey;size:32"`
+	UserID       string
+	Event        string
+	Title        string
+	Body         string
+	Route        string
+	BookingID    *string
+	InvitationID *string
+	NoticeID     *string
+	State        string
+	Attempts     int
+	NextAt       time.Time
+	LeaseUntil   *time.Time
+	LastError    string
+	CreatedAt    time.Time
+}

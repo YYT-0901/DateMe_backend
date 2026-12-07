@@ -100,6 +100,9 @@ func (s *Service) invite(ctx context.Context, user string, c Command) error {
 			ev.Type = "notification"
 			ev.Title = title
 			ev.Body = body
+			if err := s.queuePush(tx, targetUser.ID, "friend_invited", title, body, "friends", nil, &row.ID, &notice.ID); err != nil {
+				return err
+			}
 		}
 		s.queueEvent(tx, targetUser.ID, ev)
 		s.queueSync(tx, user, "friend_invited", "home", "friends")
@@ -175,6 +178,9 @@ func (s *Service) replyInvite(ctx context.Context, user string, c Command) error
 			ev.Type = "notification"
 			ev.Title = title
 			ev.Body = body
+			if err := s.queuePush(tx, sender.ID, eventName, title, body, "friends", nil, &row.ID, &notice.ID); err != nil {
+				return err
+			}
 		}
 		s.queueEvent(tx, sender.ID, ev)
 		s.queueSync(tx, user, eventName, "home", "friends", "calendar")

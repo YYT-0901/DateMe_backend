@@ -1,6 +1,69 @@
 package config
 
-import "testing"
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"testing"
+)
+
+func testRSAPrivateKeyPEM(t *testing.T) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func TestFCMConfiguration(t *testing.T) {
+	pemKey := testRSAPrivateKeyPEM(t)
+	for _, tc := range []struct {
+		name    string
+		cfg     Config
+		invalid bool
+	}{
+		{"disabled", Config{}, false},
+		{"valid default endpoints", Config{
+			FCMProjectID:   "dateme-demo",
+			FCMClientEmail: "firebase-adminsdk@dateme-demo.iam.gserviceaccount.com",
+			FCMPrivateKey:  pemKey,
+			FCMTokenURL:    "https://oauth2.googleapis.com/token",
+			FCMAPIBaseURL:  "https://fcm.googleapis.com",
+		}, false},
+		{"loopback test endpoints", Config{
+			FCMProjectID:   "dateme-demo",
+			FCMClientEmail: "firebase-adminsdk@dateme-demo.iam.gserviceaccount.com",
+			FCMPrivateKey:  pemKey,
+			FCMTokenURL:    "http://127.0.0.1:9001/token",
+			FCMAPIBaseURL:  "http://127.0.0.1:9002",
+		}, false},
+		{"partial config", Config{FCMProjectID: "dateme-demo"}, true},
+		{"invalid key", Config{
+			FCMProjectID:   "dateme-demo",
+			FCMClientEmail: "firebase-adminsdk@dateme-demo.iam.gserviceaccount.com",
+			FCMPrivateKey:  "not-a-pem-key",
+		}, true},
+		{"remote cleartext api", Config{
+			FCMProjectID:   "dateme-demo",
+			FCMClientEmail: "firebase-adminsdk@dateme-demo.iam.gserviceaccount.com",
+			FCMPrivateKey:  pemKey,
+			FCMTokenURL:    "https://oauth2.googleapis.com/token",
+			FCMAPIBaseURL:  "http://fcm.googleapis.com",
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if (tc.cfg.validateFCM() != nil) != tc.invalid {
+				t.Fatalf("unexpected FCM validation result for %s: %v", tc.name, tc.cfg.validateFCM())
+			}
+		})
+	}
+}
 
 func TestAssistantConfiguration(t *testing.T) {
 	for _, tc := range []struct {

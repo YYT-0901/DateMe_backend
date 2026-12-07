@@ -20,8 +20,11 @@
 
 本机独立MySQL127.0.0.1:13316，.local/mysql-data；dateme为正常空业务库，dateme_test/dateme_e2e_test为合成联调，dateme_service_test为可清理fixture集成。正常账号无DDL、测试库权限独立，不连接团队生产数据。
 
-Schema version 6 adds `system_notifications` and `email_notifications` user
-preferences (both default `FALSE`) and makes `notices.mail_id` nullable when
-email notifications are disabled. Startup checks the schema version. Region and
-default visibility are user preferences. External TLS database access remains
-untested.
+Schema version 8 adds `push_devices` and `push_tasks` for optional Firebase Cloud
+Messaging (FCM HTTP v1) offline mobile push delivery (`FCM_CREDENTIALS_FILE` or
+`FCM_PROJECT_ID` / `FCM_CLIENT_EMAIL` / `FCM_PRIVATE_KEY`; disabled when unset).
+Schema version 7 adds friend alias columns on `friendships`; schema version 6
+adds `system_notifications` and `email_notifications` user preferences (both
+default `FALSE`) and makes `notices.mail_id` nullable when email notifications
+are disabled. Startup checks the schema version. Region and default visibility
+are user preferences. External TLS database access remains untested.

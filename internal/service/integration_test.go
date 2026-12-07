@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -95,6 +98,8 @@ func newFixture(t *testing.T, db *gorm.DB, c config.Config, catalog map[string]s
 				tx.Where("owner_id IN ?", ids).Delete(&AccessToken{}),
 				tx.Where("owner_id IN ?", ids).Delete(&AgentWrite{}),
 				tx.Where("user_id IN ?", ids).Delete(&OAuthIdentity{}),
+				tx.Where("user_id IN ?", ids).Delete(&PushTask{}),
+				tx.Where("user_id IN ?", ids).Delete(&PushDevice{}),
 				tx.Where("to_email IN ?", emails).Delete(&MailTask{}),
 				tx.Where("email IN ?", emails).Delete(&Verification{}),
 				tx.Where("id IN ?", ids).Delete(&User{}),
@@ -946,6 +951,91 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		must(t, err)
 		if settingsA["preferences"].(map[string]any)["notifications"].(NotificationPreferences).System {
 			t.Fatal("system notifications failed to turn off")
+		}
+	})
+
+	t.Run("FCM device registration, push outbox delivery, token transfer, and unregistered cleanup", func(t *testing.T) {
+		_, pemText := generateTestFCMKey(t)
+		var receivedTokens []string
+		oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"integration-fcm-token","expires_in":3600}`))
+		}))
+		defer oauthSrv.Close()
+		fcmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Message struct {
+					Token string `json:"token"`
+				} `json:"message"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			receivedTokens = append(receivedTokens, body.Message.Token)
+			if body.Message.Token == "stale-android-token" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":{"code":404,"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"name":"projects/dateme-int/messages/1"}`))
+		}))
+		defer fcmSrv.Close()
+
+		fcmCfg := c
+		fcmCfg.FCMProjectID = "dateme-int"
+		fcmCfg.FCMClientEmail = "fcm@dateme-int.iam.gserviceaccount.com"
+		fcmCfg.FCMPrivateKey = pemText
+		fcmCfg.FCMTokenURL = oauthSrv.URL
+		fcmCfg.FCMAPIBaseURL = fcmSrv.URL
+
+		f := newFixture(t, db, fcmCfg, catalog)
+		a, b := f.u[0], f.u[1]
+		on := true
+		must(t, f.s.Execute(ctx, b.ID, "preferences/notifications", Command{SystemNotifications: &on}))
+
+		// Register token on user A first, then transfer the same device token to user B.
+		must(t, f.s.Execute(ctx, a.ID, "devices/push", Command{Platform: "android", Token: "active-android-token"}))
+		must(t, f.s.Execute(ctx, b.ID, "devices/push", Command{Platform: "android", Token: "active-android-token"}))
+		must(t, f.s.Execute(ctx, b.ID, "devices/push", Command{Platform: "android", Token: "stale-android-token"}))
+
+		var countA, countB int64
+		must(t, db.Model(&PushDevice{}).Where("user_id = ?", a.ID).Count(&countA).Error)
+		must(t, db.Model(&PushDevice{}).Where("user_id = ?", b.ID).Count(&countB).Error)
+		if countA != 0 || countB != 2 {
+			t.Fatalf("expected token transfer to user B (0 on A, 2 on B), got A=%d B=%d", countA, countB)
+		}
+
+		// Booking submitted by A to B should queue a push task for B (not A).
+		booking := f.book(0, 1, "15:30")
+		var pushCount int64
+		must(t, db.Model(&PushTask{}).Where("user_id = ? AND booking_id = ?", b.ID, booking.ID).Count(&pushCount).Error)
+		if pushCount != 1 {
+			t.Fatalf("expected 1 push task for owner B, got %d", pushCount)
+		}
+
+		found, err := f.s.ProcessPush(ctx)
+		must(t, err)
+		if !found {
+			t.Fatal("expected ProcessPush to claim queued task")
+		}
+		if len(receivedTokens) != 2 {
+			t.Fatalf("expected 2 FCM send attempts, got %d", len(receivedTokens))
+		}
+		var task PushTask
+		must(t, db.Where("user_id = ? AND booking_id = ?", b.ID, booking.ID).Take(&task).Error)
+		if task.State != "sent" || task.Body != "" {
+			t.Fatalf("expected push task sent with cleared body, got state=%q body=%q", task.State, task.Body)
+		}
+		// Stale UNREGISTERED token should have been deleted automatically.
+		must(t, db.Model(&PushDevice{}).Where("user_id = ?", b.ID).Count(&countB).Error)
+		if countB != 1 {
+			t.Fatalf("expected stale token to be pruned leaving 1 device, got %d", countB)
+		}
+
+		// Logout cleanup: unregister remaining token.
+		must(t, f.s.Execute(ctx, b.ID, "devices/push/delete", Command{Token: "active-android-token"}))
+		must(t, db.Model(&PushDevice{}).Where("user_id = ?", b.ID).Count(&countB).Error)
+		if countB != 0 {
+			t.Fatalf("expected 0 devices after delete, got %d", countB)
 		}
 	})
 }

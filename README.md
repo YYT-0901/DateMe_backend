@@ -67,6 +67,24 @@ mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025
 
 正常启动必须有数据库、迁移和 APP_SECRET；缺失即退出，不降级为模拟。`-preview` 只供无数据库查看登录界面，不能注册/保存，`/readyz` 为503。正常模式 `/healthz` 为200，`/readyz` 真实探测数据库。远程运行需配置 PUBLIC_URL、HTTPS/Secure Cookie、MySQL TLS 和 SMTP TLS，当前没有验证公网部署。
 
+## Firebase Cloud Messaging (FCM) 离线推送
+
+DateMe 后端内置可选的 FCM HTTP v1 推送发送器（纯标准库 RS256 服务账号 JWT 鉴权，无额外外部 Go 依赖）与 `push_tasks` 发件箱队列。
+
+在后端 `.env` 配置以下任一方式后重启 Go 即可启用：
+
+```dotenv
+# 推荐：指定从 Firebase Console 下载的服务账号私钥 JSON 文件（不要提交到仓库）
+FCM_CREDENTIALS_FILE=.local/firebase-service-account.json
+
+# 或直接通过环境变量注入
+# FCM_PROJECT_ID=your-firebase-project-id
+# FCM_CLIENT_EMAIL=firebase-adminsdk-xxx@your-firebase-project-id.iam.gserviceaccount.com
+# FCM_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+```
+
+启动新版本前，请先使用迁移账号执行 `go run ./cmd/dateme -migrate` 应用迁移 0008（创建 `push_devices` 与 `push_tasks` 表）。所有 FCM 配置留空时功能自动禁用，不影响正常启动与 WebSocket 实时推送。
+
 ## OpenID Connect login and registration v1.12.1
 
 DateMe can expose one optional OpenID Connect provider for sign-in and

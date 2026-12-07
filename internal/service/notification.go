@@ -84,6 +84,9 @@ func (s *Service) emit(tx *gorm.DB, b Booking, event, actor, kind, ref string, e
 			ev.Type = "notification"
 			ev.Title = title
 			ev.Body = noticeBody
+			if err := s.queuePush(tx, to, event, title, noticeBody, "bookings", &b.ID, nil, &notice.ID); err != nil {
+				return err
+			}
 		}
 		s.queueEvent(tx, to, ev)
 	}
@@ -282,14 +285,18 @@ func (s *Service) RunWorker(ctx context.Context) {
 				}
 				lastExpiry = s.Now()
 			}
-			found, err := s.ProcessMail(ctx)
-			if err != nil {
-				if ctx.Err() == nil {
-					slog.Error("mail worker failed", "error_type", fmtType(err))
-				}
+			foundMail, mailErr := s.ProcessMail(ctx)
+			if mailErr != nil && ctx.Err() == nil {
+				slog.Error("mail worker failed", "error_type", fmtType(mailErr))
+			}
+			foundPush, pushErr := s.ProcessPush(ctx)
+			if pushErr != nil && ctx.Err() == nil {
+				slog.Error("push worker failed", "error_type", fmtType(pushErr))
+			}
+			if mailErr != nil && pushErr != nil {
 				break
 			}
-			if !found {
+			if !foundMail && !foundPush {
 				break
 			}
 		}

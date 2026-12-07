@@ -217,6 +217,9 @@ func (s *Service) emitTokenEvent(tx *gorm.DB, user User, token AccessToken, acti
 		ev.Type = "notification"
 		ev.Title = title
 		ev.Body = body
+		if err := s.queuePush(tx, user.ID, "token_"+action, title, body, "messages", nil, nil, &notice.ID); err != nil {
+			return err
+		}
 	}
 	s.queueEvent(tx, user.ID, ev)
 	return nil

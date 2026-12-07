@@ -32,7 +32,10 @@ var notificationPreferences string
 //go:embed 0007_friend_aliases.sql
 var friendAliases string
 
-var scripts = []string{initial, availabilityRules, aiIntegration, oauthLogin, oauthRegistration, notificationPreferences, friendAliases}
+//go:embed 0008_push_devices.sql
+var pushDevices string
+
+var scripts = []string{initial, availabilityRules, aiIntegration, oauthLogin, oauthRegistration, notificationPreferences, friendAliases, pushDevices}
 
 type SchemaMigration struct {
 	Version   uint `gorm:"primaryKey"`
