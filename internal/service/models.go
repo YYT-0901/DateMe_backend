@@ -16,13 +16,15 @@ const (
 )
 
 type User struct {
-	ID                string `gorm:"primaryKey;size:32"`
-	Email             string `gorm:"size:254;uniqueIndex"`
-	Name              string
-	PasswordHash      string
-	Timezone          string
-	DefaultPublicName bool
-	CreatedAt         time.Time
+	ID                  string `gorm:"primaryKey;size:32"`
+	Email               string `gorm:"size:254;uniqueIndex"`
+	Name                string
+	PasswordHash        string
+	Timezone            string
+	DefaultPublicName   bool
+	SystemNotifications bool
+	EmailNotifications  bool
+	CreatedAt           time.Time
 }
 type Session struct {
 	ID        string `gorm:"primaryKey;size:64"`
@@ -75,6 +77,8 @@ func (OAuthRegistration) TableName() string { return "oauth_registrations" }
 type Friendship struct {
 	UserA     string `gorm:"primaryKey;size:32"`
 	UserB     string `gorm:"primaryKey;size:32"`
+	AliasA    string
+	AliasB    string
 	CreatedAt time.Time
 }
 type Invitation struct {
@@ -167,7 +171,7 @@ type Notice struct {
 	Title     string
 	Body      string
 	ReadAt    *time.Time
-	MailID    string
+	MailID    *string
 	CreatedAt time.Time
 }
 type MailTask struct {

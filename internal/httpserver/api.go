@@ -169,7 +169,11 @@ func registerAPI(mux *http.ServeMux, s *service.Service) {
 		return s.Home(ctx, session)
 	}))
 	mux.HandleFunc("GET /api/calendars/{id}", authenticatedRead(func(ctx context.Context, session service.Session, r *http.Request) (any, error) {
-		return s.Calendar(ctx, session.UserID, r.PathValue("id"), r.URL.Query().Get("week"))
+		query := r.URL.Query()
+		if month := strings.TrimSpace(query.Get("month")); month != "" {
+			return s.CalendarMonth(ctx, session.UserID, r.PathValue("id"), month)
+		}
+		return s.Calendar(ctx, session.UserID, r.PathValue("id"), query.Get("week"))
 	}))
 	mux.HandleFunc("GET /api/bookings", authenticatedRead(func(ctx context.Context, session service.Session, _ *http.Request) (any, error) {
 		return s.Bookings(ctx, session.UserID)

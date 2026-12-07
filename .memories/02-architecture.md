@@ -12,7 +12,7 @@ cmd/dateme 装配 config/database/migrations/service/httpserver。业务采用 i
 
 state.go按首页、单成员日历、预约摘要、好友、消息和设置输出页面资源；首页只有成员名称和待处理计数，选择好友后才查询其当周日历。权限投影仍在服务器执行，无权不发私人详情/另一参与者/ACL；原型的纯客户端权限逻辑已替换。auth.go保存会话摘要、Argon2id密码、用途绑定OTP及限流；HTTP有Origin/CSRF和体积边界。
 
-notification.go用MySQL outbox与租约恢复；SMTP在事务外，每个业务事件保留，失效OTP跳过。单机测试已完成，公网TLS链路、性能和恢复容量未验收。
+notification.go用MySQL outbox与租约恢复；SMTP在事务外，每个业务事件保留，失效OTP跳过。业务邮件按用户 `email_notifications`（默认关闭）决定是否入队，认证验证码与令牌安全邮件保持发送；`realtime.go` 与 `httpserver/ws.go` 提供一次性票据鉴权的 RFC 6455 WebSocket（`POST /api/ws/ticket`、`GET /api/ws`），事务提交后推送实时同步与系统通知事件（按 `system_notifications` 控制弹窗提示）。单机测试已完成，公网TLS链路、性能和恢复容量未验收。
 
 `oauth.go` provides OpenID Connect discovery, Authorization Code with PKCE,
 state and nonce verification, and account linking by verified email. An

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	driver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -25,7 +26,13 @@ var oauthLogin string
 //go:embed 0005_oauth_registration.sql
 var oauthRegistration string
 
-var scripts = []string{initial, availabilityRules, aiIntegration, oauthLogin, oauthRegistration}
+//go:embed 0006_notification_preferences.sql
+var notificationPreferences string
+
+//go:embed 0007_friend_aliases.sql
+var friendAliases string
+
+var scripts = []string{initial, availabilityRules, aiIntegration, oauthLogin, oauthRegistration, notificationPreferences, friendAliases}
 
 type SchemaMigration struct {
 	Version   uint `gorm:"primaryKey"`
@@ -60,10 +67,16 @@ func Apply(ctx context.Context, db *gorm.DB) error {
 				continue
 			}
 			for _, statement := range strings.Split(script, ";") {
-				if strings.TrimSpace(statement) == "" {
+				trimmed := strings.TrimSpace(statement)
+				if trimmed == "" {
 					continue
 				}
-				if err := conn.Exec(statement).Error; err != nil {
+				if err := conn.Exec(trimmed).Error; err != nil {
+					var mysqlErr *driver.MySQLError
+					if errors.As(err, &mysqlErr) && mysqlErr.Number == 1060 &&
+						strings.Contains(strings.ToUpper(trimmed), "ADD COLUMN") {
+						continue
+					}
 					return err
 				}
 			}

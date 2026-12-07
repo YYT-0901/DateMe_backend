@@ -193,12 +193,33 @@ func (s *Service) emitTokenEvent(tx *gorm.DB, user User, token AccessToken, acti
 	}
 	title := s.message("token_"+action, nil)
 	body := s.message("token_security_body", nil)
+	now := s.Now()
 	task := MailTask{ID: id(), ToEmail: user.Email, Subject: title, Body: body, Kind: "token",
-		RefID: token.ID, State: "pending", NextAt: s.Now(), CreatedAt: s.Now()}
+		RefID: token.ID, State: "pending", NextAt: now, CreatedAt: now}
 	if err := tx.Create(&task).Error; err != nil {
 		return err
 	}
-	return tx.Create(&Notice{ID: id(), ToID: user.ID, Title: title, Body: body, MailID: task.ID, CreatedAt: s.Now()}).Error
+	mailID := task.ID
+	notice := Notice{ID: id(), ToID: user.ID, Title: title, Body: body, MailID: &mailID, CreatedAt: now}
+	if err := tx.Create(&notice).Error; err != nil {
+		return err
+	}
+	ev := RealtimeEvent{
+		Type:   "sync",
+		Event:  "token_" + action,
+		ID:     notice.ID,
+		Route:  "messages",
+		Notify: user.SystemNotifications,
+		Scopes: []string{"home", "messages"},
+		At:     instant(now),
+	}
+	if user.SystemNotifications {
+		ev.Type = "notification"
+		ev.Title = title
+		ev.Body = body
+	}
+	s.queueEvent(tx, user.ID, ev)
+	return nil
 }
 
 func (s *Service) TokenEvents(ctx context.Context, user, tokenID string) ([]AccessTokenEvent, error) {

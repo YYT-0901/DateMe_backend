@@ -13,13 +13,14 @@ import (
 type AgentProfile struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
+	Alias    string `json:"alias,omitempty"`
 	Timezone string `json:"timezone"`
 }
 
 func (s *Service) AgentProfile(ctx context.Context, user string) (AgentProfile, error) {
 	var u User
 	err := s.DB.WithContext(ctx).Select("id", "name", "timezone").Take(&u, &User{ID: user}).Error
-	return AgentProfile{u.ID, u.Name, u.Timezone}, notFound(err)
+	return AgentProfile{ID: u.ID, Name: u.Name, Timezone: u.Timezone}, notFound(err)
 }
 
 type AgentWindow struct {
@@ -121,11 +122,16 @@ func agentPage[T any](db *gorm.DB, options AgentPageOptions, project func(T) (st
 
 func (s *Service) AgentFriends(ctx context.Context, user string, options AgentPageOptions) (AgentPage, error) {
 	db := s.DB.WithContext(ctx)
-	friends := db.Model(&Friendship{}).Select("CASE WHEN user_a = ? THEN user_b ELSE user_a END", user).
-		Where("user_a = ? OR user_b = ?", user, user)
-	query := db.Model(&User{}).Select("id", "name", "timezone").Where("id IN (?)", friends)
+	friendIDs, aliases, err := friendAliases(db, user)
+	if err != nil {
+		return AgentPage{}, err
+	}
+	if len(friendIDs) == 0 {
+		return AgentPage{Items: []any{}}, nil
+	}
+	query := db.Model(&User{}).Select("id", "name", "timezone").Where("id IN ?", friendIDs)
 	return agentPage(query, options, func(u User) (string, any) {
-		return u.ID, AgentProfile{u.ID, u.Name, u.Timezone}
+		return u.ID, AgentProfile{ID: u.ID, Name: u.Name, Alias: aliases[u.ID], Timezone: u.Timezone}
 	})
 }
 

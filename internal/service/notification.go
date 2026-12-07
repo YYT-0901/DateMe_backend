@@ -45,6 +45,7 @@ func (s *Service) emit(tx *gorm.DB, b Booking, event, actor, kind, ref string, e
 	for _, u := range users {
 		byID[u.ID] = u
 	}
+	now := s.Now()
 	for _, to := range []string{b.OwnerID, b.RequesterID} {
 		u := byID[to]
 		loc, err := time.LoadLocation(u.Timezone)
@@ -54,14 +55,37 @@ func (s *Service) emit(tx *gorm.DB, b Booking, event, actor, kind, ref string, e
 		data := map[string]any{"Actor": byID[actor].Name, "Title": b.Title, "Start": b.StartsAt.In(loc).Format("2006-01-02 15:04"), "End": b.EndsAt.In(loc).Format("2006-01-02 15:04"), "Timezone": u.Timezone, "URL": s.Config.PublicURL + "/#bookings"}
 		title := s.message("event_"+event, data)
 		data["Event"] = title
-		body := s.message("event_body", data)
-		task := MailTask{ID: id(), ToEmail: u.Email, Subject: s.message("booking_subject", nil), Body: body, Kind: kind, RefID: ref, ExpectedStatus: expected, State: "pending", NextAt: s.Now(), CreatedAt: s.Now()}
-		if err := tx.Create(&task).Error; err != nil {
+		noticeBody := s.message("notice_body", data)
+		var mailID *string
+		if u.EmailNotifications {
+			body := s.message("event_body", data)
+			task := MailTask{ID: id(), ToEmail: u.Email, Subject: s.message("booking_subject", nil), Body: body, Kind: kind, RefID: ref, ExpectedStatus: expected, State: "pending", NextAt: now, CreatedAt: now}
+			if err := tx.Create(&task).Error; err != nil {
+				return err
+			}
+			mailID = &task.ID
+		}
+		notice := Notice{ID: id(), ToID: to, BookingID: &b.ID, Title: title, Body: noticeBody, MailID: mailID, CreatedAt: now}
+		if err := tx.Create(&notice).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&Notice{ID: id(), ToID: to, BookingID: &b.ID, Title: title, Body: s.message("notice_body", data), MailID: task.ID, CreatedAt: s.Now()}).Error; err != nil {
-			return err
+		shouldNotify := u.SystemNotifications && (to != actor || event == "expired" || event == "proposal_expired")
+		ev := RealtimeEvent{
+			Type:      "sync",
+			Event:     event,
+			ID:        notice.ID,
+			BookingID: b.ID,
+			Route:     "bookings",
+			Notify:    shouldNotify,
+			Scopes:    []string{"home", "bookings", "calendar", "messages"},
+			At:        instant(now),
 		}
+		if shouldNotify {
+			ev.Type = "notification"
+			ev.Title = title
+			ev.Body = noticeBody
+		}
+		s.queueEvent(tx, to, ev)
 	}
 	return nil
 }
@@ -71,8 +95,11 @@ func (s *Service) retryMail(ctx context.Context, user, noticeID string) error {
 		if err := tx.Where(&Notice{ID: noticeID, ToID: user}).Take(&n).Error; err != nil {
 			return notFound(err)
 		}
+		if n.MailID == nil || *n.MailID == "" {
+			return bad("mail_not_retryable")
+		}
 		var task MailTask
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&MailTask{ID: n.MailID}).Take(&task).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&MailTask{ID: *n.MailID}).Take(&task).Error; err != nil {
 			return err
 		}
 		if task.State == "sent" || task.State == "pending" || task.State == "sending" {

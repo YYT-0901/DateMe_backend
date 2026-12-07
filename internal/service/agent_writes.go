@@ -45,9 +45,12 @@ func (s *Service) ApplyAgentWrite(ctx context.Context, user, operation, key stri
 	entry := AgentWrite{OwnerID: user, Operation: operation, KeyHash: digest(key), RequestHash: digest(string(payload)), CreatedAt: s.Now()}
 	var outcome agentWriteOutcome
 	var replay bool
+	collector := &eventCollector{}
+	txCtx := context.WithValue(ctx, eventCollectorKey{}, collector)
 	// READ COMMITTED keeps busy/availability reads current after the existing
 	// service acquires its user locks, even when it has already read a booking.
-	err = s.runTransaction(ctx, func(tx *gorm.DB) error {
+	err = s.runTransaction(txCtx, func(tx *gorm.DB) error {
+		collector.items = collector.items[:0]
 		outcome, replay = agentWriteOutcome{Result: AgentWriteResult{Operation: operation}}, false
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&entry).Error; err != nil {
 			return err
@@ -67,10 +70,11 @@ func (s *Service) ApplyAgentWrite(ctx context.Context, user, operation, key stri
 		// Record terminal business errors as well as successes. A savepoint
 		// discards any partial business writes before a rejection is recorded.
 		err := tx.Transaction(func(business *gorm.DB) error {
-			bound := context.WithValue(ctx, agentTxKey{}, business)
+			bound := context.WithValue(txCtx, agentTxKey{}, business)
 			return s.applyAgentOperation(bound, user, operation, entry.KeyHash, c, &outcome.Result)
 		})
 		if err != nil {
+			collector.items = collector.items[:0]
 			if !errors.As(err, &outcome.Error) || outcome.Error.Status >= 500 {
 				return err
 			}
@@ -82,6 +86,9 @@ func (s *Service) ApplyAgentWrite(ctx context.Context, user, operation, key stri
 		}
 		return tx.Model(&existing).Update("result", body).Error
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err == nil && outcome.Error == nil && !replay {
+		s.flushEvents(collector.items)
+	}
 	if err == nil && outcome.Error != nil {
 		err = outcome.Error
 	}

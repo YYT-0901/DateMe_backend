@@ -122,6 +122,9 @@ func run() error {
 		}
 		return nil
 	case <-ctx.Done():
+		if application != nil && application.Realtime != nil {
+			application.Realtime.CloseAll()
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return server.Shutdown(shutdownCtx)

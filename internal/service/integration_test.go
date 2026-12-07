@@ -378,8 +378,15 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		}
 		for _, value := range members {
 			member := value.(map[string]any)
-			if len(member) != 2 || member["id"] == nil || member["name"] == nil {
-				t.Fatalf("home member is not name-only: %#v", member)
+			wantKeys := 2
+			if member["id"] != viewer {
+				wantKeys = 3
+				if _, hasAlias := member["alias"]; !hasAlias {
+					t.Fatalf("friend home member missing alias: %#v", member)
+				}
+			}
+			if len(member) != wantKeys || member["id"] == nil || member["name"] == nil {
+				t.Fatalf("home member has unexpected fields: %#v", member)
 			}
 		}
 
@@ -391,6 +398,17 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		for _, key := range []string{"members", "bookings", "notifications", "preferences"} {
 			if _, exists := calendar[key]; exists {
 				t.Fatalf("friend calendar contains unrelated data %s", key)
+			}
+		}
+
+		monthCalendar, err := f.s.CalendarMonth(ctx, viewer, target, "2030-06")
+		must(t, err)
+		if monthCalendar["owner"] != target || monthCalendar["month"] != "2030-06" {
+			t.Fatalf("month calendar returned unexpected metadata: %#v", monthCalendar)
+		}
+		for _, key := range []string{"members", "bookings", "notifications", "preferences"} {
+			if _, exists := monthCalendar[key]; exists {
+				t.Fatalf("friend month calendar contains unrelated data %s", key)
 			}
 		}
 
@@ -646,6 +664,9 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 
 	t.Run("proposal persistence versions cancellation and idempotency", func(t *testing.T) {
 		f := newFixture(t, db, c, catalog)
+		enableEmail := true
+		must(t, f.s.Execute(ctx, f.u[0].ID, "preferences/notifications", Command{EmailNotifications: &enableEmail}))
+		must(t, f.s.Execute(ctx, f.u[1].ID, "preferences/notifications", Command{EmailNotifications: &enableEmail}))
 		command := f.command(1, "09:30")
 		must(t, f.s.createBooking(ctx, f.u[0].ID, command))
 		var b Booking
@@ -749,17 +770,23 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 
 	t.Run("outbox failure ownership retry lease recovery and stale OTP", func(t *testing.T) {
 		f := newFixture(t, db, c, catalog)
+		enableEmail := true
+		must(t, f.s.Execute(ctx, f.u[0].ID, "preferences/notifications", Command{EmailNotifications: &enableEmail}))
+		must(t, f.s.Execute(ctx, f.u[1].ID, "preferences/notifications", Command{EmailNotifications: &enableEmail}))
 		b := f.book(0, 1, "09:30")
 		var notice Notice
 		must(t, db.Where(&Notice{BookingID: &b.ID, ToID: b.RequesterID}).Take(&notice).Error)
-		must(t, db.Model(&MailTask{ID: notice.MailID}).Update("created_at", f.s.Now().Add(-time.Hour)).Error)
+		if notice.MailID == nil {
+			t.Fatal("expected mail task for user with email notifications enabled")
+		}
+		must(t, db.Model(&MailTask{ID: *notice.MailID}).Update("created_at", f.s.Now().Add(-time.Hour)).Error)
 		found, err := f.s.ProcessMail(ctx)
 		must(t, err)
 		if !found {
 			t.Fatal("outbox job not claimed")
 		}
 		var job MailTask
-		must(t, db.Where(&MailTask{ID: notice.MailID}).Take(&job).Error)
+		must(t, db.Where(&MailTask{ID: *notice.MailID}).Take(&job).Error)
 		if job.State != "failed" || job.Attempts != 1 || f.reload(b).Status != Pending {
 			t.Fatal("SMTP failure changed business state or lost retry")
 		}
@@ -837,5 +864,88 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		must(t, f.s.Logout(ctx, session))
 		_, err = f.s.Authenticate(ctx, token)
 		wantCode(t, err, "unauthenticated")
+	})
+
+	t.Run("notification preferences default email off, toggles, and post-commit realtime events", func(t *testing.T) {
+		f := newFixture(t, db, c, catalog)
+		a, b := f.u[0], f.u[1]
+
+		// Defaults: both email and system notifications start off.
+		home, err := f.s.Home(ctx, Session{UserID: b.ID, CSRF: "csrf"})
+		must(t, err)
+		viewer := home["viewer"].(map[string]any)
+		if viewer["emailNotifications"] != false || viewer["systemNotifications"] != false {
+			t.Fatalf("expected default notifications off in home viewer, got %#v", viewer)
+		}
+		settings, err := f.s.Settings(ctx, b.ID)
+		must(t, err)
+		notifPrefs := settings["preferences"].(map[string]any)["notifications"].(NotificationPreferences)
+		if notifPrefs.Email || notifPrefs.System {
+			t.Fatalf("expected default notification preferences false, got %+v", notifPrefs)
+		}
+
+		// With email off by default, booking submission creates Notice with nil MailID and zero MailTasks.
+		subB, _, unsubB := f.s.Realtime.Subscribe(b.ID, "sess-b")
+		defer unsubB()
+		booking := f.book(0, 1, "11:30")
+		var mailCount int64
+		must(t, db.Model(&MailTask{}).Where("ref_id = ?", booking.ID).Count(&mailCount).Error)
+		if mailCount != 0 {
+			t.Fatalf("expected 0 mail tasks while email notifications are off, got %d", mailCount)
+		}
+		notices, err := f.s.Notifications(ctx, b.ID)
+		must(t, err)
+		if len(notices) == 0 || notices[0].(map[string]any)["email"] != "disabled" {
+			t.Fatalf("expected disabled email state for notice, got %#v", notices)
+		}
+		wantCode(t, f.s.retryMail(ctx, b.ID, notices[0].(map[string]any)["id"].(string)), "mail_not_retryable")
+
+		// While systemNotifications=false, subscriber gets sync event with Notify=false.
+		ev := <-subB
+		if ev.Type != "sync" || ev.Notify || ev.Event != "submitted" {
+			t.Fatalf("expected silent sync event when system notifications off, got %+v", ev)
+		}
+
+		// Enable system notifications for requester A and email notifications for owner B.
+		on, off := true, false
+		must(t, f.s.Execute(ctx, a.ID, "preferences/notifications", Command{SystemNotifications: &on}))
+		must(t, f.s.Execute(ctx, b.ID, "preferences/notifications", Command{EmailNotifications: &on}))
+		// Drain settings sync event on B.
+		<-subB
+
+		subA, _, unsubA := f.s.Realtime.Subscribe(a.ID, "sess-a")
+		defer unsubA()
+		must(t, f.s.replyBooking(ctx, b.ID, Command{ID: booking.ID, Accept: true}))
+
+		// Requester A should receive a real-time notification event with Notify=true.
+		evA := <-subA
+		if evA.Type != "notification" || !evA.Notify || evA.Event != "confirmed" || evA.Title == "" || evA.BookingID != booking.ID {
+			t.Fatalf("expected confirmed notification event for requester, got %+v", evA)
+		}
+		// Owner B had email on, requester A had email off => exactly 1 mail task for confirmation.
+		must(t, db.Model(&MailTask{}).Where("ref_id = ? AND expected_status = ?", booking.ID, Confirmed).Count(&mailCount).Error)
+		if mailCount != 1 {
+			t.Fatalf("expected 1 confirmation mail task (only for enabled recipient), got %d", mailCount)
+		}
+
+		// Friend invite realtime notification test: remove friendship between u[2] and u[3].
+		u2, u3 := f.u[2], f.u[3]
+		left, right := canonical(u2.ID, u3.ID)
+		must(t, db.Delete(&Friendship{UserA: left, UserB: right}).Error)
+		must(t, f.s.Execute(ctx, u3.ID, "preferences/notifications", Command{SystemNotifications: &on}))
+		sub3, _, unsub3 := f.s.Realtime.Subscribe(u3.ID, "sess-3")
+		defer unsub3()
+		must(t, f.s.Execute(ctx, u2.ID, "friends/invite", Command{Email: u3.Email}))
+		evInvite := <-sub3
+		if evInvite.Type != "notification" || !evInvite.Notify || evInvite.Event != "friend_invited" || evInvite.Route != "friends" || evInvite.InvitationID == "" {
+			t.Fatalf("expected friend_invited notification event, got %+v", evInvite)
+		}
+		// Disable system notifications again.
+		must(t, f.s.Execute(ctx, a.ID, "preferences/notifications", Command{SystemNotifications: &off}))
+		settingsA, err := f.s.Settings(ctx, a.ID)
+		must(t, err)
+		if settingsA["preferences"].(map[string]any)["notifications"].(NotificationPreferences).System {
+			t.Fatal("system notifications failed to turn off")
+		}
 	})
 }

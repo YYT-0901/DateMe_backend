@@ -16,6 +16,11 @@ type HoursPreference struct {
 	End     string `json:"end"`
 }
 
+type NotificationPreferences struct {
+	System bool `json:"system"`
+	Email  bool `json:"email"`
+}
+
 func minute(v string) (int, error) {
 	if v == "24:00" {
 		return 1440, nil
@@ -53,7 +58,11 @@ func (s *Service) setDefaultAvailability(ctx context.Context, user string, p Hou
 		if err := lockUsers(tx, user); err != nil {
 			return err
 		}
-		return saveRule(tx, rule)
+		if err := saveRule(tx, rule); err != nil {
+			return err
+		}
+		s.queueSync(tx, user, "availability_updated", "calendar", "settings")
+		return nil
 	})
 }
 func (s *Service) savePreferences(ctx context.Context, user string, c Command) error {
@@ -74,8 +83,36 @@ func (s *Service) savePreferences(ctx context.Context, user string, c Command) e
 			return err
 		}
 		if c.DefaultAvailability != nil {
-			return saveRule(tx, rule)
+			if err := saveRule(tx, rule); err != nil {
+				return err
+			}
 		}
+		s.queueSync(tx, user, "preferences_updated", "home", "calendar", "settings")
+		return nil
+	})
+}
+func (s *Service) saveNotificationPreferences(ctx context.Context, user string, c Command) error {
+	if c.SystemNotifications == nil && c.EmailNotifications == nil {
+		return bad("invalid_request")
+	}
+	return s.transaction(ctx, func(tx *gorm.DB) error {
+		if err := lockUsers(tx, user); err != nil {
+			return err
+		}
+		cols := make([]string, 0, 2)
+		update := User{}
+		if c.SystemNotifications != nil {
+			cols = append(cols, "system_notifications")
+			update.SystemNotifications = *c.SystemNotifications
+		}
+		if c.EmailNotifications != nil {
+			cols = append(cols, "email_notifications")
+			update.EmailNotifications = *c.EmailNotifications
+		}
+		if err := tx.Model(&User{ID: user}).Select(cols).Updates(&update).Error; err != nil {
+			return err
+		}
+		s.queueSync(tx, user, "notification_preferences_updated", "home", "settings")
 		return nil
 	})
 }
@@ -139,9 +176,14 @@ func (s *Service) setDateAvailability(ctx context.Context, user string, c Comman
 			}
 		}
 		if c.Mode == "inherit" {
-			return tx.Where("owner_id = ? AND day = ?", user, c.Day).Delete(&AvailabilityRule{}).Error
+			if err := tx.Where("owner_id = ? AND day = ?", user, c.Day).Delete(&AvailabilityRule{}).Error; err != nil {
+				return err
+			}
+		} else if err := saveRule(tx, rule); err != nil {
+			return err
 		}
-		return saveRule(tx, rule)
+		s.queueSync(tx, user, "availability_updated", "calendar", "settings")
+		return nil
 	})
 }
 

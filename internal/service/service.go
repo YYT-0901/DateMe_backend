@@ -36,6 +36,7 @@ func stateChanged() error      { return &Error{"state_changed", 409} }
 type Command struct {
 	ID                  string           `json:"id"`
 	Name                string           `json:"name"`
+	Alias               string           `json:"alias"`
 	Email               string           `json:"email"`
 	Password            string           `json:"password"`
 	Purpose             string           `json:"purpose"`
@@ -61,6 +62,8 @@ type Command struct {
 	Day                 string           `json:"day"`
 	Mode                string           `json:"mode"`
 	DefaultAvailability *HoursPreference `json:"defaultAvailability"`
+	SystemNotifications *bool            `json:"systemNotifications"`
+	EmailNotifications  *bool            `json:"emailNotifications"`
 	createdID           *string
 }
 
@@ -77,12 +80,14 @@ type Service struct {
 	Config        config.Config
 	Text          map[string]string
 	Now           func() time.Time
+	Realtime      *RealtimeHub
 	passwordSlots chan struct{}
 }
 
 func New(db *gorm.DB, c config.Config, text map[string]string) *Service {
 	s := &Service{DB: db, Config: c, Text: text, Now: func() time.Time { return time.Now().UTC() }, passwordSlots: make(chan struct{}, 2),
 		assistantHTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	s.Realtime = NewRealtimeHub(func() time.Time { return s.Now() })
 	if c.OIDCEnabled() {
 		s.oidc = newRemoteOIDC(c)
 	}
@@ -93,9 +98,27 @@ func New(db *gorm.DB, c config.Config, text map[string]string) *Service {
 // third participant. Retry the entire rolled-back transaction, never one query.
 func (s *Service) transaction(ctx context.Context, fn func(*gorm.DB) error) error {
 	if tx, ok := ctx.Value(agentTxKey{}).(*gorm.DB); ok {
-		return fn(tx.Session(&gorm.Session{NewDB: true}))
+		collector, _ := ctx.Value(eventCollectorKey{}).(*eventCollector)
+		mark := 0
+		if collector != nil {
+			mark = len(collector.items)
+		}
+		err := fn(tx.Session(&gorm.Session{NewDB: true, Context: ctx}))
+		if err != nil && collector != nil {
+			collector.items = collector.items[:mark]
+		}
+		return err
 	}
-	return s.runTransaction(ctx, fn, nil)
+	collector := &eventCollector{}
+	txCtx := context.WithValue(ctx, eventCollectorKey{}, collector)
+	err := s.runTransaction(txCtx, func(tx *gorm.DB) error {
+		collector.items = collector.items[:0]
+		return fn(tx)
+	}, nil)
+	if err == nil {
+		s.flushEvents(collector.items)
+	}
+	return err
 }
 
 func (s *Service) runTransaction(ctx context.Context, fn func(*gorm.DB) error, options *sql.TxOptions) error {
@@ -198,20 +221,27 @@ func requireFriend(tx *gorm.DB, a, b string) error {
 	}
 	return nil
 }
-func friends(tx *gorm.DB, user string) ([]string, error) {
+func friendAliases(tx *gorm.DB, user string) ([]string, map[string]string, error) {
 	var pairs []Friendship
 	if err := tx.Where("user_a = ? OR user_b = ?", user, user).Find(&pairs).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ids := []string{}
+	ids := make([]string, 0, len(pairs))
+	aliases := make(map[string]string, len(pairs))
 	for _, p := range pairs {
 		if p.UserA == user {
 			ids = append(ids, p.UserB)
+			aliases[p.UserB] = p.AliasA
 		} else {
 			ids = append(ids, p.UserA)
+			aliases[p.UserA] = p.AliasB
 		}
 	}
-	return ids, nil
+	return ids, aliases, nil
+}
+func friends(tx *gorm.DB, user string) ([]string, error) {
+	ids, _, err := friendAliases(tx, user)
+	return ids, err
 }
 func participant(b Booking, user string) bool { return b.OwnerID == user || b.RequesterID == user }
 func notFound(err error) error {
@@ -229,7 +259,7 @@ func (s *Service) Execute(ctx context.Context, user, action string, c Command) e
 		if strings.HasPrefix(c.ClientKey, "agent:") {
 			return bad("invalid_request")
 		}
-	case "friends/reply", "activities/update", "activities/delete", "activities/visibility", "bookings/reply", "bookings/withdraw", "proposals/reply", "notifications/retry":
+	case "friends/reply", "friends/alias", "activities/update", "activities/delete", "activities/visibility", "bookings/reply", "bookings/withdraw", "proposals/reply", "notifications/retry":
 		if c.ID == "" {
 			return bad("invalid_request")
 		}
@@ -254,6 +284,8 @@ func (s *Service) execute(ctx context.Context, user, action string, c Command) e
 		return s.invite(ctx, user, c)
 	case "friends/reply":
 		return s.replyInvite(ctx, user, c)
+	case "friends/alias":
+		return s.setFriendAlias(ctx, user, c)
 	case "activities":
 		return s.createActivity(ctx, user, c)
 	case "activities/update":
@@ -285,13 +317,19 @@ func (s *Service) execute(ctx context.Context, user, action string, c Command) e
 			return bad("invalid_visibility")
 		}
 		return s.savePreferences(ctx, user, c)
+	case "preferences/notifications":
+		return s.saveNotificationPreferences(ctx, user, c)
 	case "notifications/read":
 		q := s.businessDB(ctx).Model(&Notice{}).Where(&Notice{ToID: user})
 		if !c.All {
 			q = q.Where(&Notice{ID: c.ID})
 		}
 		now := s.Now()
-		return q.Update("read_at", now).Error
+		if err := q.Update("read_at", now).Error; err != nil {
+			return err
+		}
+		s.queueSync(s.businessDB(ctx), user, "notifications_read", "home", "messages")
+		return nil
 	case "notifications/retry":
 		return s.retryMail(ctx, user, c.ID)
 	default:

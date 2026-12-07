@@ -125,7 +125,11 @@ func (s *Service) createActivity(ctx context.Context, user string, c Command) er
 			return err
 		}
 		c.setCreatedID(row.ID)
-		return setGrants(tx, row, c.DetailUsers)
+		if err := setGrants(tx, row, c.DetailUsers); err != nil {
+			return err
+		}
+		s.queueSync(tx, user, "calendar_updated", "calendar")
+		return nil
 	})
 }
 
@@ -155,7 +159,11 @@ func (s *Service) updateActivity(ctx context.Context, user string, c Command) er
 			return err
 		}
 		changes := Activity{Title: strings.TrimSpace(c.Title), Place: c.Place, Notes: c.Notes, StartsAt: start, EndsAt: end}
-		return tx.Model(&activity).Select("title", "place", "notes", "starts_at", "ends_at").Updates(&changes).Error
+		if err := tx.Model(&activity).Select("title", "place", "notes", "starts_at", "ends_at").Updates(&changes).Error; err != nil {
+			return err
+		}
+		s.queueSync(tx, user, "calendar_updated", "calendar")
+		return nil
 	})
 }
 
@@ -164,7 +172,11 @@ func (s *Service) deleteActivity(ctx context.Context, user, activityID string) e
 		if err := tx.Where(&ActivityGrant{ActivityID: activity.ID}).Delete(&ActivityGrant{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&activity).Error
+		if err := tx.Delete(&activity).Error; err != nil {
+			return err
+		}
+		s.queueSync(tx, user, "calendar_updated", "calendar")
+		return nil
 	})
 }
 
@@ -200,7 +212,11 @@ func (s *Service) visibility(ctx context.Context, user string, c Command) error 
 		if err := tx.Model(&a).Select("public_name", "publish_name").Updates(&Activity{PublicName: name, PublishName: c.PublishName}).Error; err != nil {
 			return err
 		}
-		return setGrants(tx, a, c.DetailUsers)
+		if err := setGrants(tx, a, c.DetailUsers); err != nil {
+			return err
+		}
+		s.queueSync(tx, user, "calendar_updated", "calendar", "bookings")
+		return nil
 	})
 }
 func (s *Service) addAvailability(ctx context.Context, user string, c Command) error {
@@ -222,6 +238,10 @@ func (s *Service) addAvailability(ctx context.Context, user string, c Command) e
 		if count > 0 {
 			return nil
 		}
-		return tx.Create(&Availability{ID: id(), OwnerID: user, StartsAt: a, EndsAt: b}).Error
+		if err := tx.Create(&Availability{ID: id(), OwnerID: user, StartsAt: a, EndsAt: b}).Error; err != nil {
+			return err
+		}
+		s.queueSync(tx, user, "availability_updated", "calendar")
+		return nil
 	})
 }

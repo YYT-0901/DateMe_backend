@@ -46,6 +46,24 @@ func weekRange(now time.Time, timezone, week string) (time.Time, time.Time, erro
 	return start, start.AddDate(0, 0, 7), nil
 }
 
+func monthRange(now time.Time, timezone, month string) (time.Time, time.Time, error) {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	var start time.Time
+	if month == "" {
+		local := now.In(loc)
+		start = time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, loc)
+	} else {
+		start, err = time.ParseInLocation("2006-01", month, loc)
+		if err != nil || start.Year() < 1000 {
+			return time.Time{}, time.Time{}, bad("invalid_time")
+		}
+	}
+	return start, start.AddDate(0, 1, 0), nil
+}
+
 func (s *Service) preferencesDTO(tx *gorm.DB, current User) (map[string]any, error) {
 	visibility := "private"
 	if current.DefaultPublicName {
@@ -71,7 +89,15 @@ func (s *Service) preferencesDTO(tx *gorm.DB, current User) (map[string]any, err
 		}
 		overrides = append(overrides, map[string]any{"day": r.Day, "mode": mode, "start": clockMinute(r.StartMinute), "end": clockMinute(r.EndMinute)})
 	}
-	return map[string]any{"visibility": visibility, "defaultAvailability": defaults, "dateOverrides": overrides}, nil
+	return map[string]any{
+		"visibility":          visibility,
+		"defaultAvailability": defaults,
+		"dateOverrides":       overrides,
+		"notifications": NotificationPreferences{
+			System: current.SystemNotifications,
+			Email:  current.EmailNotifications,
+		},
+	}, nil
 }
 
 // Home returns only the stable application shell and navigation counters. Page
@@ -83,8 +109,14 @@ func (s *Service) Home(ctx context.Context, session Session) (map[string]any, er
 		if err := tx.Where(&User{ID: session.UserID}).Take(&current).Error; err != nil {
 			return err
 		}
-		result["viewer"] = map[string]any{"id": current.ID, "name": current.Name, "timezone": current.Timezone}
-		friendIDs, err := friends(tx, current.ID)
+		result["viewer"] = map[string]any{
+			"id":                  current.ID,
+			"name":                current.Name,
+			"timezone":            current.Timezone,
+			"systemNotifications": current.SystemNotifications,
+			"emailNotifications":  current.EmailNotifications,
+		}
+		friendIDs, aliases, err := friendAliases(tx, current.ID)
 		if err != nil {
 			return err
 		}
@@ -95,7 +127,11 @@ func (s *Service) Home(ctx context.Context, session Session) (map[string]any, er
 		}
 		memberDTO := make([]any, 0, len(members))
 		for _, member := range members {
-			memberDTO = append(memberDTO, map[string]any{"id": member.ID, "name": member.Name})
+			item := map[string]any{"id": member.ID, "name": member.Name}
+			if member.ID != current.ID {
+				item["alias"] = aliases[member.ID]
+			}
+			memberDTO = append(memberDTO, item)
 		}
 		result["members"] = memberDTO
 
@@ -125,6 +161,24 @@ func (s *Service) Home(ctx context.Context, session Session) (map[string]any, er
 // Calendar returns one member's week. Access to a friend's calendar is checked
 // before any activities or availability are read.
 func (s *Service) Calendar(ctx context.Context, viewer, owner, week string) (map[string]any, error) {
+	return s.calendarForRange(ctx, viewer, owner, "week", "2006-01-02", func(now time.Time, timezone string) (time.Time, time.Time, error) {
+		return weekRange(now, timezone, week)
+	})
+}
+
+// CalendarMonth returns one member's full calendar month (YYYY-MM). Access to a
+// friend's calendar is checked before any activities or availability are read.
+func (s *Service) CalendarMonth(ctx context.Context, viewer, owner, month string) (map[string]any, error) {
+	return s.calendarForRange(ctx, viewer, owner, "month", "2006-01", func(now time.Time, timezone string) (time.Time, time.Time, error) {
+		return monthRange(now, timezone, month)
+	})
+}
+
+func (s *Service) calendarForRange(
+	ctx context.Context,
+	viewer, owner, periodKey, periodFormat string,
+	resolveRange func(now time.Time, timezone string) (time.Time, time.Time, error),
+) (map[string]any, error) {
 	result := map[string]any{"owner": owner, "activities": []any{}, "availability": []any{}}
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if viewer != owner {
@@ -143,11 +197,11 @@ func (s *Service) Calendar(ctx context.Context, viewer, owner, week string) (map
 		if err := tx.Where(&User{ID: owner}).Take(&target).Error; err != nil {
 			return notFound(err)
 		}
-		start, end, err := weekRange(s.Now(), current.Timezone, week)
+		start, end, err := resolveRange(s.Now(), current.Timezone)
 		if err != nil {
 			return err
 		}
-		result["week"] = start.Format("2006-01-02")
+		result[periodKey] = start.Format(periodFormat)
 
 		var activities []struct {
 			Activity
@@ -271,7 +325,7 @@ func (s *Service) Bookings(ctx context.Context, user string) (map[string]any, er
 func (s *Service) Friends(ctx context.Context, user string) (map[string]any, error) {
 	result := map[string]any{"friends": []any{}, "people": []any{}, "invitations": []any{}}
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		friendIDs, err := friends(tx, user)
+		friendIDs, aliases, err := friendAliases(tx, user)
 		if err != nil {
 			return err
 		}
@@ -283,7 +337,9 @@ func (s *Service) Friends(ctx context.Context, user string) (map[string]any, err
 		}
 		friendDTOs := make([]any, 0, len(friendRows))
 		for _, friend := range friendRows {
-			friendDTOs = append(friendDTOs, s.personDTO(friend))
+			dto := s.personDTO(friend)
+			dto["alias"] = aliases[friend.ID]
+			friendDTOs = append(friendDTOs, dto)
 		}
 		result["friends"] = friendDTOs
 
@@ -317,17 +373,20 @@ func (s *Service) Friends(ctx context.Context, user string) (map[string]any, err
 func (s *Service) Notifications(ctx context.Context, user string) ([]any, error) {
 	var rows []struct {
 		Notice
-		Email string
+		Email *string
 	}
 	err := s.DB.WithContext(ctx).Model(&Notice{}).
 		Select("notices.*, mail_tasks.state AS email").
-		Joins("JOIN mail_tasks ON mail_tasks.id = notices.mail_id").
+		Joins("LEFT JOIN mail_tasks ON mail_tasks.id = notices.mail_id").
 		Where("notices.to_id = ?", user).Order("notices.created_at DESC, notices.id").Limit(200).Find(&rows).Error
 	result := make([]any, 0, len(rows))
 	for _, row := range rows {
-		email := row.Email
-		if email == "sending" {
-			email = "pending"
+		email := "disabled"
+		if row.Email != nil && *row.Email != "" {
+			email = *row.Email
+			if email == "sending" {
+				email = "pending"
+			}
 		}
 		result = append(result, map[string]any{"id": row.ID, "to": row.ToID, "title": row.Title, "body": row.Body, "booking": row.BookingID, "read": row.ReadAt != nil, "email": email, "at": instant(row.CreatedAt)})
 	}

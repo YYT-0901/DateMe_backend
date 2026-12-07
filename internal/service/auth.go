@@ -303,5 +303,9 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 	return session, err
 }
 func (s *Service) Logout(ctx context.Context, session Session) error {
-	return s.DB.WithContext(ctx).Delete(&session).Error
+	if err := s.DB.WithContext(ctx).Delete(&session).Error; err != nil {
+		return err
+	}
+	s.Realtime.DisconnectSession(session.ID)
+	return nil
 }
