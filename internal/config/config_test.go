@@ -144,3 +144,36 @@ func TestConfigurationBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicURLValidation(t *testing.T) {
+	base := Config{
+		AppSecret: "0123456789abcdef0123456789abcdef",
+		SMTPHost:  "127.0.0.1",
+		SMTPPort:  "1025",
+		SMTPFrom:  "noreply@dateme.local",
+		SMTPTLS:   "none",
+	}
+	for _, tc := range []struct {
+		name         string
+		publicURL    string
+		cookieSecure bool
+		invalid      bool
+	}{
+		{"loopback http", "http://127.0.0.1:8080", false, false},
+		{"remote http ip without secure cookie", "http://8.152.103.207:8888", false, false},
+		{"remote http ip with secure cookie", "http://8.152.103.207:8888", true, false},
+		{"remote http domain", "http://dateme.example:8888", false, false},
+		{"remote https with secure cookie", "https://dateme.example", true, false},
+		{"remote https without secure cookie", "https://dateme.example", false, true},
+		{"unsupported scheme", "ftp://dateme.example", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := base
+			c.PublicURL = tc.publicURL
+			c.CookieSecure = tc.cookieSecure
+			if (c.ValidateApp() != nil) != tc.invalid {
+				t.Fatalf("unexpected ValidateApp result for %s: %v", tc.name, c.ValidateApp())
+			}
+		})
+	}
+}
