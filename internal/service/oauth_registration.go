@@ -16,18 +16,28 @@ func (s *Service) oidcRegistrationID(token string) string {
 	return digest(s.Config.OIDCIssuerURL + "\x00" + s.Config.OIDCClientID + "\x00" + token)
 }
 
-func (s *Service) beginOIDCRegistration(ctx context.Context, identity OAuthIdentity, email string) (string, error) {
+func (s *Service) createOIDCRegistrationTx(tx *gorm.DB, identity OAuthIdentity, email string) (string, error) {
 	now := s.Now()
 	token := randomToken(32)
 	row := OAuthRegistration{
 		ID: s.oidcRegistrationID(token), IdentityID: identity.ID, IssuerID: identity.IssuerID,
 		Email: email, ExpiresAt: now.Add(OIDCRegistrationTTL),
 	}
+	if err := tx.Where("expires_at <= ?", now).Delete(&OAuthRegistration{}).Error; err != nil {
+		return "", err
+	}
+	if err := tx.Create(&row).Error; err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func (s *Service) beginOIDCRegistration(ctx context.Context, identity OAuthIdentity, email string) (string, error) {
+	var token string
 	err := s.runTransaction(ctx, func(tx *gorm.DB) error {
-		if err := tx.Where("expires_at <= ?", now).Delete(&OAuthRegistration{}).Error; err != nil {
-			return err
-		}
-		return tx.Create(&row).Error
+		var createErr error
+		token, createErr = s.createOIDCRegistrationTx(tx, identity, email)
+		return createErr
 	}, nil)
 	if err != nil {
 		return "", err

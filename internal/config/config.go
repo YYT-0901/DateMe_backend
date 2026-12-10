@@ -68,13 +68,13 @@ func (c Config) ValidateApp() error {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
 		return errors.New("PUBLIC_URL must be an origin URL")
 	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return errors.New("PUBLIC_URL must use http or https")
+	}
 	ip := net.ParseIP(u.Hostname())
 	local := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
-	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
-		return errors.New("remote PUBLIC_URL requires HTTPS")
-	}
-	if !local && !c.CookieSecure {
-		return errors.New("remote PUBLIC_URL requires COOKIE_SECURE=true")
+	if u.Scheme == "https" && !local && !c.CookieSecure {
+		return errors.New("HTTPS PUBLIC_URL requires COOKIE_SECURE=true")
 	}
 	if c.AITrustNgrokProxy {
 		if c.AITrustLoopbackProxy {

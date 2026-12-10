@@ -181,3 +181,29 @@ func TestRemoteOIDCCodeFlow(t *testing.T) {
 		})
 	}
 }
+
+func TestOIDCClientChallengeValidation(t *testing.T) {
+	s := New(nil, config.Config{
+		OIDCIssuerURL:    "https://accounts.example.test",
+		OIDCClientID:     "client",
+		OIDCClientSecret: "secret",
+		OIDCProviderName: "Example",
+	}, nil)
+	s.oidc = &fakeOIDC{}
+	validHex := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, mode, challenge string
+	}{
+		{"invalid mode", "mobile", validHex},
+		{"web with app challenge", OAuthClientWeb, validHex},
+		{"app without challenge", OAuthClientApp, ""},
+		{"app short challenge", OAuthClientApp, "deadbeef"},
+		{"app uppercase challenge", OAuthClientApp, strings.Repeat("A", 64)},
+		{"app non-hex challenge", OAuthClientApp, strings.Repeat("z", 64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := s.BeginOIDCForClient(context.Background(), tc.mode, tc.challenge, "127.0.0.1")
+			wantCode(t, err, "oauth_failed")
+		})
+	}
+}

@@ -1,6 +1,6 @@
 # 显式数据库迁移
 
-Normal startup requires schema version 8 and checks it through `migrate.go`.
+Normal startup requires schema version 9 and checks it through `migrate.go`.
 Apply the numbered SQL migrations explicitly. Migration 0002 adds
 `availability_rules` and preserves existing users and dated intervals.
 Migration 0003 adds token, audit, and idempotency tables and allows notices
@@ -14,6 +14,7 @@ preference columns (both defaulting to `FALSE`) and allows `notices.mail_id` to
 be `NULL` when email notifications are disabled.
 Migration 0007 adds per-user friend alias columns (`alias_a`, `alias_b`) on `friendships`.
 Migration 0008 adds `push_devices` (FCM device tokens per user) and `push_tasks` (outbox queue for remote push notifications).
+Migration 0009 adds `client_mode` and `app_challenge` columns on `oauth_logins` and the short-lived `oauth_handoffs` table for PKCE-bound native mobile OIDC login/registration handoff.
 An empty `day` identifies the daily default, while `YYYY-MM-DD` identifies an
 owner-local date override. Apply explicitly with the migration account before
 starting the updated application.

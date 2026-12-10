@@ -8,7 +8,7 @@
 
 | 配置 | 作用 |
 | --- | --- |
-| HTTP_ADDR/PUBLIC_URL | 默认本机8080；公开origin，远程必须HTTPS/Secure Cookie |
+| HTTP_ADDR/PUBLIC_URL | 默认本机8080；公开origin，支持http/https，远程HTTPS要求COOKIE_SECURE=true |
 | MYSQL_HOST/PORT/DATABASE/USER/PASSWORD/TLS | 普通启动必需；远程TLS=true；UTC/utf8mb4池在database/mysql.go |
 | APP_SECRET | 至少32字节，验证码HMAC所需；本地生成，不提交、不轮换重启 |
 | COOKIE_SECURE | 远程true，回环HTTP开发false |
@@ -20,6 +20,7 @@
 
 本机独立MySQL127.0.0.1:13316，.local/mysql-data；dateme为正常空业务库，dateme_test/dateme_e2e_test为合成联调，dateme_service_test为可清理fixture集成。正常账号无DDL、测试库权限独立，不连接团队生产数据。
 
+Schema version 9 adds `oauth_logins.client_mode`/`app_challenge` and `oauth_handoffs` for PKCE-bound native app OIDC handoff (`dateme://auth/callback` + `POST /api/auth/oidc/exchange`).
 Schema version 8 adds `push_devices` and `push_tasks` for optional Firebase Cloud
 Messaging (FCM HTTP v1) offline mobile push delivery (`FCM_CREDENTIALS_FILE` or
 `FCM_PROJECT_ID` / `FCM_CLIENT_EMAIL` / `FCM_PRIVATE_KEY`; disabled when unset).

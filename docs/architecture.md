@@ -21,11 +21,12 @@
 Core tables remain users, sessions, verifications, auth_buckets, friendships,
 invitations, availabilities, bookings, activities, activity_grants,
 booking_versions, proposals, mail_tasks, and notices. OIDC adds `oauth_logins`
-for short-lived browser-bound transactions and `oauth_identities` for hashed
-issuer/subject account bindings. The `oauth_registrations` table holds the
-verified email and expiry while a new user chooses a password. Provider tokens
-are discarded. The migration SQL defines the foreign keys, unique constraints,
-and indexes.
+for short-lived browser-bound transactions, `oauth_identities` for hashed
+issuer/subject account bindings, `oauth_registrations` for verified emails
+while a new user chooses a password, and `oauth_handoffs` for PKCE-bound
+single-use tickets returning native mobile OAuth results to `dateme://auth/callback`.
+Provider tokens are discarded. The migration SQL defines the foreign keys,
+unique constraints, and indexes.
 
 Migration 0002 adds `availability_rules` (owner/date primary key). Empty date
 stores daily defaults; explicit dates support custom hours or closure. Effective
@@ -56,7 +57,8 @@ same owner row used by booking transactions. No future rows are generated.
 | GET /healthz、/readyz | 存活、真实MySQL就绪 |
 | POST /api/auth/code | 用途绑定的邮箱发码，只回challenge，不回验证码 |
 | POST /api/auth/register、password、verify、logout | 注册、两种登录、退出（完整路径均为/api/auth/…） |
-| GET /api/auth/methods、/api/auth/oidc/start、/api/auth/oidc/callback | Discover the optional OIDC method, start Authorization Code plus PKCE, and sign in or begin signup |
+| GET /api/auth/methods、/api/auth/oidc/start、/api/auth/oidc/callback | Discover the optional OIDC method, start Authorization Code plus PKCE (web or `client=app` with `app_challenge`), and sign in, begin signup, or redirect native handoff ticket to `dateme://auth/callback` |
+| POST /api/auth/oidc/exchange | Exchange a short-lived single-use native OIDC handoff `ticket` + `verifier` for a DateMe session cookie or pending OIDC registration cookie |
 | GET and POST /api/auth/oidc/register | Read the verified signup email or set a display name and password using the short-lived signup cookie |
 | GET /api/home | 会话、当前用户、日历成员名称和导航待处理计数 |
 | GET /api/calendars/{id}?week=YYYY-MM-DD | 仅本人或所选好友的单周日历、开放时间；本人日历附页面所需偏好和下一次预约摘要 |

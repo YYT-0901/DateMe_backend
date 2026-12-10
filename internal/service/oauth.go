@@ -160,6 +160,29 @@ func (o *remoteOIDC) Authenticate(ctx context.Context, code, verifier, nonce str
 	}, nil
 }
 
+const (
+	OAuthClientWeb = "web"
+	OAuthClientApp = "app"
+	OIDCHandoffTTL = 2 * time.Minute
+)
+
+func isLowerHex64(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) oidcHandoffID(ticket string) string {
+	return digest(s.Config.OIDCIssuerURL + "\x00" + s.Config.OIDCClientID + "\x00" + ticket)
+}
+
 type OIDCMethod struct {
 	Name  string `json:"name"`
 	Start string `json:"start"`
@@ -173,8 +196,25 @@ func (s *Service) OIDCMethod() *OIDCMethod {
 }
 
 func (s *Service) BeginOIDC(ctx context.Context, ip string) (string, string, error) {
+	return s.BeginOIDCForClient(ctx, OAuthClientWeb, "", ip)
+}
+
+func (s *Service) BeginOIDCForClient(ctx context.Context, clientMode, appChallenge, ip string) (string, string, error) {
 	if s.oidc == nil {
 		return "", "", missing()
+	}
+	switch clientMode {
+	case "", OAuthClientWeb:
+		clientMode = OAuthClientWeb
+		if appChallenge != "" {
+			return "", "", &Error{"oauth_failed", 400}
+		}
+	case OAuthClientApp:
+		if !isLowerHex64(appChallenge) {
+			return "", "", &Error{"oauth_failed", 400}
+		}
+	default:
+		return "", "", &Error{"oauth_failed", 400}
 	}
 	if err := s.rateLimit(ctx, "oauth-start-ip:"+ip, 30, time.Hour, 0); err != nil {
 		return "", "", err
@@ -194,6 +234,8 @@ func (s *Service) BeginOIDC(ctx context.Context, ip string) (string, string, err
 		BrowserHash:  digest(browser),
 		Nonce:        nonce,
 		PKCEVerifier: verifier,
+		ClientMode:   clientMode,
+		AppChallenge: appChallenge,
 		ExpiresAt:    now.Add(10 * time.Minute),
 		CreatedAt:    now,
 	}
@@ -211,6 +253,14 @@ func (s *Service) BeginOIDC(ctx context.Context, ip string) (string, string, err
 type OIDCResult struct {
 	SessionToken      string
 	RegistrationToken string
+	HandoffTicket     string
+	AppClient         bool
+}
+
+type OIDCExchangeResult struct {
+	SessionToken      string
+	RegistrationToken string
+	Email             string
 }
 
 func (s *Service) CompleteOIDC(ctx context.Context, state, browser, code, providerError, ip string) (OIDCResult, error) {
@@ -224,11 +274,16 @@ func (s *Service) CompleteOIDC(ctx context.Context, state, browser, code, provid
 		return OIDCResult{}, err
 	}
 	var login OAuthLogin
+	var appClient bool
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&OAuthLogin{ID: digest(state)}).Take(&login).Error; err != nil {
 			return err
 		}
-		if !s.Now().Before(login.ExpiresAt) || subtle.ConstantTimeCompare([]byte(login.BrowserHash), []byte(digest(browser))) != 1 {
+		if subtle.ConstantTimeCompare([]byte(login.BrowserHash), []byte(digest(browser))) != 1 {
+			return &Error{"oauth_failed", 400}
+		}
+		appClient = login.ClientMode == OAuthClientApp
+		if !s.Now().Before(login.ExpiresAt) {
 			return &Error{"oauth_failed", 400}
 		}
 		return tx.Delete(&login).Error
@@ -237,29 +292,36 @@ func (s *Service) CompleteOIDC(ctx context.Context, state, browser, code, provid
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return OIDCResult{}, &Error{"oauth_failed", 400}
 		}
-		return OIDCResult{}, err
+		return OIDCResult{AppClient: appClient}, err
 	}
 	if providerError == "access_denied" {
-		return OIDCResult{}, &Error{"oauth_cancelled", 400}
+		return OIDCResult{AppClient: appClient}, &Error{"oauth_cancelled", 400}
 	}
 	if code == "" || providerError != "" {
-		return OIDCResult{}, &Error{"oauth_failed", 400}
+		return OIDCResult{AppClient: appClient}, &Error{"oauth_failed", 400}
 	}
 	identity, err := s.oidc.Authenticate(ctx, code, login.PKCEVerifier, login.Nonce)
 	if err != nil {
 		slog.Warn("OIDC authentication failed", "error_type", fmtType(err))
-		return OIDCResult{}, &Error{"oauth_failed", 401}
+		return OIDCResult{AppClient: appClient}, &Error{"oauth_failed", 401}
 	}
 	if identity.Issuer == "" || identity.Subject == "" || !identity.EmailVerified {
-		return OIDCResult{}, &Error{"oauth_email_unverified", 403}
+		return OIDCResult{AppClient: appClient}, &Error{"oauth_email_unverified", 403}
 	}
 	email, err := normalizeEmail(identity.Email)
 	if err != nil {
-		return OIDCResult{}, &Error{"oauth_email_unverified", 403}
+		return OIDCResult{AppClient: appClient}, &Error{"oauth_email_unverified", 403}
 	}
 	binding := OAuthIdentity{ID: digest(identity.Issuer + "\x00" + identity.Subject), IssuerID: digest(identity.Issuer)}
 	if err := s.rateLimit(ctx, "oauth-identity:"+binding.ID, 30, 15*time.Minute, 0); err != nil {
-		return OIDCResult{}, err
+		return OIDCResult{AppClient: appClient}, err
+	}
+	if appClient {
+		if !isLowerHex64(login.AppChallenge) {
+			return OIDCResult{AppClient: true}, &Error{"oauth_failed", 400}
+		}
+		ticket, err := s.completeAppOIDC(ctx, binding, email, identity.authoritativeEmail(email), login.AppChallenge)
+		return OIDCResult{AppClient: true, HandoffTicket: ticket}, err
 	}
 	sessionToken, err := s.loginOIDC(ctx, binding, email, identity.authoritativeEmail(email))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -269,38 +331,134 @@ func (s *Service) CompleteOIDC(ctx context.Context, state, browser, code, provid
 	return OIDCResult{SessionToken: sessionToken}, err
 }
 
+func (s *Service) resolveOIDCUserTx(tx *gorm.DB, binding OAuthIdentity, email string, authoritative bool) (string, error) {
+	var linked OAuthIdentity
+	err := tx.Where(&OAuthIdentity{ID: binding.ID}).Take(&linked).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if !authoritative {
+			return "", &Error{"oauth_email_verification_required", 403}
+		}
+		var user User
+		if err := tx.Where(&User{Email: email}).Take(&user).Error; err != nil {
+			return "", err
+		}
+		binding.UserID = user.ID
+		binding.CreatedAt = s.Now()
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&binding).Error; err != nil {
+			return "", err
+		}
+		// A locking read sees the winning binding even when it committed
+		// after this transaction took its initial consistent snapshot.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&OAuthIdentity{ID: binding.ID}).Take(&linked).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return "", &Error{"oauth_identity_conflict", 409}
+			}
+			return "", err
+		}
+	} else if err != nil {
+		return "", err
+	}
+	return linked.UserID, nil
+}
+
 func (s *Service) loginOIDC(ctx context.Context, binding OAuthIdentity, email string, authoritative bool) (string, error) {
 	var token string
 	err := s.runTransaction(ctx, func(tx *gorm.DB) error {
-		var linked OAuthIdentity
-		err := tx.Where(&OAuthIdentity{ID: binding.ID}).Take(&linked).Error
+		userID, err := s.resolveOIDCUserTx(tx, binding, email, authoritative)
+		if err != nil {
+			return err
+		}
+		token, err = s.newSession(tx, userID)
+		return err
+	}, nil)
+	return token, err
+}
+
+func (s *Service) completeAppOIDC(ctx context.Context, binding OAuthIdentity, email string, authoritative bool, appChallenge string) (string, error) {
+	var ticket string
+	err := s.runTransaction(ctx, func(tx *gorm.DB) error {
+		now := s.Now()
+		if err := tx.Where("expires_at <= ?", now).Delete(&OAuthHandoff{}).Error; err != nil {
+			return err
+		}
+		handoff := OAuthHandoff{
+			AppChallenge: appChallenge,
+			ExpiresAt:    now.Add(OIDCHandoffTTL),
+			CreatedAt:    now,
+		}
+		userID, err := s.resolveOIDCUserTx(tx, binding, email, authoritative)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			if !authoritative {
-				return &Error{"oauth_email_verification_required", 403}
+			handoff.Kind = "register"
+			handoff.IdentityID = binding.ID
+			handoff.IssuerID = binding.IssuerID
+			handoff.Email = email
+		} else if err != nil {
+			return err
+		} else {
+			handoff.Kind = "session"
+			handoff.UserID = userID
+		}
+		ticket = randomToken(32)
+		handoff.ID = s.oidcHandoffID(ticket)
+		return tx.Create(&handoff).Error
+	}, nil)
+	return ticket, err
+}
+
+func (s *Service) ExchangeOIDCHandoff(ctx context.Context, ticket, verifier, ip string) (OIDCExchangeResult, error) {
+	if s.oidc == nil {
+		return OIDCExchangeResult{}, missing()
+	}
+	if err := s.rateLimit(ctx, "oauth-exchange-ip:"+ip, 60, time.Hour, 0); err != nil {
+		return OIDCExchangeResult{}, err
+	}
+	if !isLowerHex64(ticket) || !isLowerHex64(verifier) {
+		return OIDCExchangeResult{}, &Error{"oauth_failed", 400}
+	}
+	challenge := digest(verifier)
+	var result OIDCExchangeResult
+	err := s.runTransaction(ctx, func(tx *gorm.DB) error {
+		var row OAuthHandoff
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&OAuthHandoff{ID: s.oidcHandoffID(ticket)}).Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return &Error{"oauth_failed", 400}
 			}
+			return err
+		}
+		if !s.Now().Before(row.ExpiresAt) || subtle.ConstantTimeCompare([]byte(row.AppChallenge), []byte(challenge)) != 1 {
+			return &Error{"oauth_failed", 400}
+		}
+		if err := tx.Delete(&row).Error; err != nil {
+			return err
+		}
+		switch row.Kind {
+		case "session":
 			var user User
-			if err := tx.Where(&User{Email: email}).Take(&user).Error; err != nil {
-				return err
-			}
-			binding.UserID = user.ID
-			binding.CreatedAt = s.Now()
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&binding).Error; err != nil {
-				return err
-			}
-			// A locking read sees the winning binding even when it committed
-			// after this transaction took its initial consistent snapshot.
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where(&OAuthIdentity{ID: binding.ID}).Take(&linked).Error; err != nil {
+			if err := tx.Where(&User{ID: row.UserID}).Take(&user).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return &Error{"oauth_identity_conflict", 409}
+					return &Error{"oauth_failed", 400}
 				}
 				return err
 			}
-		} else if err != nil {
-			return err
+			sessionToken, err := s.newSession(tx, user.ID)
+			if err != nil {
+				return err
+			}
+			result = OIDCExchangeResult{SessionToken: sessionToken}
+			return nil
+		case "register":
+			regToken, err := s.createOIDCRegistrationTx(tx, OAuthIdentity{
+				ID:       row.IdentityID,
+				IssuerID: row.IssuerID,
+			}, row.Email)
+			if err != nil {
+				return err
+			}
+			result = OIDCExchangeResult{RegistrationToken: regToken, Email: row.Email}
+			return nil
+		default:
+			return &Error{"oauth_failed", 400}
 		}
-		var createErr error
-		token, createErr = s.newSession(tx, linked.UserID)
-		return createErr
 	}, nil)
-	return token, err
+	return result, err
 }

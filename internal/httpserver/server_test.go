@@ -146,3 +146,51 @@ func TestFrontendDisabled(t *testing.T) {
 		t.Fatal("accepted frontend build missing index.html")
 	}
 }
+
+func TestNativeOIDCRoutesAndHeaders(t *testing.T) {
+	h, err := New(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Native OIDC start without backend redirects to custom scheme with oauth_unavailable.
+	startReq := httptest.NewRequest(http.MethodGet, "/api/auth/oidc/start?client=app&app_challenge="+strings.Repeat("a", 64), nil)
+	startReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	startReq.Header.Set("Sec-Fetch-Mode", "navigate")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, startReq)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "dateme://auth/callback?auth_error=oauth_unavailable" {
+		t.Fatalf("app oidc start without backend: got %d Location=%q", w.Code, w.Header().Get("Location"))
+	}
+
+	// Native OIDC callback carrying app client cookie redirects back to custom scheme on unavailability.
+	cbReq := httptest.NewRequest(http.MethodGet, "/api/auth/oidc/callback?state=abc&code=123", nil)
+	cbReq.AddCookie(&http.Cookie{Name: oauthClientCookie, Value: "app"})
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, cbReq)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "dateme://auth/callback?auth_error=oauth_unavailable" {
+		t.Fatalf("app oidc callback without backend: got %d Location=%q", w.Code, w.Header().Get("Location"))
+	}
+
+	// Exchange endpoint without backend returns 503.
+	exReq := httptest.NewRequest(http.MethodPost, "/api/auth/oidc/exchange", strings.NewReader(`{"ticket":"a","verifier":"b"}`))
+	exReq.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, exReq)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST /api/auth/oidc/exchange without backend: got %d", w.Code)
+	}
+
+	// validAppOAuthStart permits Chrome Custom Tabs cross-site top-level navigation, rejects XHR/cross-origin.
+	cct := httptest.NewRequest(http.MethodGet, "/api/auth/oidc/start?client=app", nil)
+	cct.Header.Set("Sec-Fetch-Site", "cross-site")
+	cct.Header.Set("Sec-Fetch-Mode", "navigate")
+	if !validAppOAuthStart(cct, nil) {
+		t.Fatal("expected Chrome Custom Tabs navigation to be permitted")
+	}
+	xhr := httptest.NewRequest(http.MethodGet, "/api/auth/oidc/start?client=app", nil)
+	xhr.Header.Set("Sec-Fetch-Mode", "cors")
+	if validAppOAuthStart(xhr, nil) {
+		t.Fatal("expected non-navigate Sec-Fetch-Mode to be rejected")
+	}
+}

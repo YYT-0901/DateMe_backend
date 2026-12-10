@@ -111,13 +111,33 @@ func setOAuthBrowser(w http.ResponseWriter, s *service.Service, value string, ma
 	})
 }
 
-const oauthRegistrationCookie = "dateme_oauth_registration"
+const (
+	oauthRegistrationCookie = "dateme_oauth_registration"
+	oauthClientCookie       = "dateme_oauth_client"
+	nativeOAuthCallback     = "dateme://auth/callback"
+)
+
+func setOAuthClient(w http.ResponseWriter, s *service.Service, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name: oauthClientCookie, Value: value, Path: "/api/auth/oidc/callback", HttpOnly: true,
+		Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: maxAge,
+	})
+}
 
 func setOAuthRegistration(w http.ResponseWriter, s *service.Service, token string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name: oauthRegistrationCookie, Value: token, Path: "/api/auth/oidc/register", HttpOnly: true,
 		Secure: s.Config.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: maxAge,
 	})
+}
+func validAppOAuthStart(r *http.Request, s *service.Service) bool {
+	if r.Header.Get("Origin") != "" && !sameOrigin(r, s) {
+		return false
+	}
+	if mode := r.Header.Get("Sec-Fetch-Mode"); mode != "" && mode != "navigate" {
+		return false
+	}
+	return true
 }
 func oauthFailureCode(err error) string {
 	var business *service.Error
@@ -136,6 +156,17 @@ func redirectOAuthResult(w http.ResponseWriter, r *http.Request, code string) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	target := "/"
 	if code != "" {
+		target += "?auth_error=" + url.QueryEscape(code)
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+func redirectAppOAuthResult(w http.ResponseWriter, r *http.Request, ticket, code string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	target := nativeOAuthCallback
+	if ticket != "" {
+		target += "?ticket=" + url.QueryEscape(ticket)
+	} else if code != "" {
 		target += "?auth_error=" + url.QueryEscape(code)
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
@@ -199,28 +230,64 @@ func registerAPI(mux *http.ServeMux, s *service.Service) {
 		jsonReply(w, 200, map[string]any{"oidc": method})
 	})
 	mux.HandleFunc("GET /api/auth/oidc/start", func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		clientMode := strings.TrimSpace(query.Get("client"))
+		appChallenge := strings.TrimSpace(query.Get("app_challenge"))
+		isApp := clientMode == service.OAuthClientApp
+		failStart := func(code string) {
+			if isApp {
+				redirectAppOAuthResult(w, r, "", code)
+				return
+			}
+			redirectOAuthResult(w, r, code)
+		}
 		if s == nil || s.OIDCMethod() == nil {
-			redirectOAuthResult(w, r, "oauth_unavailable")
+			failStart("oauth_unavailable")
 			return
 		}
-		if !sameOrigin(r, s) {
-			redirectOAuthResult(w, r, "oauth_failed")
-			return
+		if isApp {
+			if !validAppOAuthStart(r, s) {
+				failStart("oauth_failed")
+				return
+			}
+		} else {
+			if clientMode != "" && clientMode != service.OAuthClientWeb {
+				redirectOAuthResult(w, r, "oauth_failed")
+				return
+			}
+			if !sameOrigin(r, s) {
+				redirectOAuthResult(w, r, "oauth_failed")
+				return
+			}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		location, browser, err := s.BeginOIDC(ctx, ipAddress(r))
+		location, browser, err := s.BeginOIDCForClient(ctx, clientMode, appChallenge, ipAddress(r))
 		if err != nil {
-			redirectOAuthResult(w, r, oauthFailureCode(err))
+			failStart(oauthFailureCode(err))
 			return
 		}
 		setOAuthBrowser(w, s, browser, 10*60)
+		if isApp {
+			setOAuthClient(w, s, service.OAuthClientApp, 10*60)
+		} else {
+			setOAuthClient(w, s, "", -1)
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, location, http.StatusFound)
 	})
 	mux.HandleFunc("GET /api/auth/oidc/callback", func(w http.ResponseWriter, r *http.Request) {
+		cookieAppClient := oauthCookie(r, oauthClientCookie) == service.OAuthClientApp
 		if s == nil || s.OIDCMethod() == nil {
+			if s != nil {
+				setOAuthBrowser(w, s, "", -1)
+				setOAuthClient(w, s, "", -1)
+			}
+			if cookieAppClient {
+				redirectAppOAuthResult(w, r, "", "oauth_unavailable")
+				return
+			}
 			redirectOAuthResult(w, r, "oauth_unavailable")
 			return
 		}
@@ -231,8 +298,17 @@ func registerAPI(mux *http.ServeMux, s *service.Service) {
 			ctx, query.Get("state"), oauthCookie(r, "dateme_oauth"), query.Get("code"), query.Get("error"), ipAddress(r),
 		)
 		setOAuthBrowser(w, s, "", -1)
+		setOAuthClient(w, s, "", -1)
 		if err != nil {
+			if result.AppClient || cookieAppClient {
+				redirectAppOAuthResult(w, r, "", oauthFailureCode(err))
+				return
+			}
 			redirectOAuthResult(w, r, oauthFailureCode(err))
+			return
+		}
+		if result.AppClient {
+			redirectAppOAuthResult(w, r, result.HandoffTicket, "")
 			return
 		}
 		if result.RegistrationToken != "" {
@@ -280,6 +356,21 @@ func registerAPI(mux *http.ServeMux, s *service.Service) {
 		}
 		action := r.PathValue("action")
 		switch action {
+		case "auth/oidc/exchange":
+			result, err := s.ExchangeOIDCHandoff(ctx, c.Ticket, c.Verifier, ipAddress(r))
+			if err != nil {
+				apiError(w, err)
+				return
+			}
+			if result.RegistrationToken != "" {
+				setOAuthRegistration(w, s, result.RegistrationToken, int(service.OIDCRegistrationTTL/time.Second))
+				jsonReply(w, http.StatusOK, map[string]any{"ok": true, "step": "oidc_registration", "email": result.Email})
+				return
+			}
+			setOAuthRegistration(w, s, "", -1)
+			setSession(w, s, result.SessionToken)
+			jsonReply(w, http.StatusOK, map[string]any{"ok": true, "step": "signed_in"})
+			return
 		case "auth/oidc/register":
 			token, err := s.RegisterOIDC(ctx, oauthCookie(r, oauthRegistrationCookie), c.Name, c.Password, ipAddress(r))
 			if err != nil {

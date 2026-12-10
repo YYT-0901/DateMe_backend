@@ -53,6 +53,8 @@ type OAuthLogin struct {
 	BrowserHash  string
 	Nonce        string
 	PKCEVerifier string
+	ClientMode   string
+	AppChallenge string
 	ExpiresAt    time.Time
 	CreatedAt    time.Time
 }
@@ -69,10 +71,22 @@ type OAuthRegistration struct {
 	Email      string
 	ExpiresAt  time.Time
 }
+type OAuthHandoff struct {
+	ID           string `gorm:"primaryKey;size:64"`
+	AppChallenge string
+	Kind         string
+	UserID       string
+	IdentityID   string
+	IssuerID     string
+	Email        string
+	ExpiresAt    time.Time
+	CreatedAt    time.Time
+}
 
 func (OAuthLogin) TableName() string        { return "oauth_logins" }
 func (OAuthIdentity) TableName() string     { return "oauth_identities" }
 func (OAuthRegistration) TableName() string { return "oauth_registrations" }
+func (OAuthHandoff) TableName() string      { return "oauth_handoffs" }
 
 type Friendship struct {
 	UserA     string `gorm:"primaryKey;size:32"`

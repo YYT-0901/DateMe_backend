@@ -66,6 +66,8 @@ type Command struct {
 	EmailNotifications  *bool            `json:"emailNotifications"`
 	Platform            string           `json:"platform"`
 	Token               string           `json:"token"`
+	Ticket              string           `json:"ticket"`
+	Verifier            string           `json:"verifier"`
 	createdID           *string
 }
 

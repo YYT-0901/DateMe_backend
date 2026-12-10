@@ -172,17 +172,20 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		issuer := "https://identity.example.test/" + id()
 		var stateIDs []string
 		var registrationIDs []string
+		var handoffIDs []string
 		googleSubject := id()
 		googleIssuer := "https://accounts.google.com"
 		t.Cleanup(func() {
 			must(t, db.Where("id IN ?", stateIDs).Delete(&OAuthLogin{}).Error)
 			must(t, db.Where("id IN ?", registrationIDs).Delete(&OAuthRegistration{}).Error)
+			must(t, db.Where("id IN ?", handoffIDs).Delete(&OAuthHandoff{}).Error)
 			keys := []string{
 				digest("oauth-start-ip:" + fixtureIP), digest("oauth-callback-ip:" + fixtureIP),
+				digest("oauth-exchange-ip:" + fixtureIP),
 				digest("register-ip:" + fixtureIP), digest("login-ip:" + fixtureIP),
 				digest("oauth-identity:" + digest(googleIssuer+"\x00"+googleSubject)),
 			}
-			for _, subject := range []string{"subject-1", "subject-2", "subject-new", "subject-competing", "subject-concurrent"} {
+			for _, subject := range []string{"subject-1", "subject-2", "subject-new", "subject-app-new", "subject-competing", "subject-concurrent"} {
 				keys = append(keys, digest("oauth-identity:"+digest(issuer+"\x00"+subject)))
 			}
 			for _, user := range f.u {
@@ -309,6 +312,84 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 			state, browser := begin(f.s)
 			if complete(state, browser).UserID != newUser.ID {
 				t.Fatal("subsequent provider login did not use the registered account")
+			}
+		})
+
+		t.Run("native app PKCE handoff for existing sign-in, new registration, and cancellation", func(t *testing.T) {
+			ctx := context.Background()
+			beginApp := func() (string, string, string) {
+				verifier := randomToken(32)
+				location, browser, err := f.s.BeginOIDCForClient(ctx, OAuthClientApp, digest(verifier), fixtureIP)
+				must(t, err)
+				state := strings.TrimPrefix(location, "https://identity.example.test/authorize?state=")
+				stateIDs = append(stateIDs, digest(state))
+				return state, browser, verifier
+			}
+
+			// 1. Existing user login via native handoff.
+			provider.identity = oidcIdentity{
+				Issuer: issuer, Subject: "subject-1", Email: f.u[0].Email, EmailVerified: true,
+			}
+			state, browser, verifier := beginApp()
+			res, err := f.s.CompleteOIDC(ctx, state, browser, "fixture-code", "", fixtureIP)
+			must(t, err)
+			if !res.AppClient || res.HandoffTicket == "" || res.SessionToken != "" || res.RegistrationToken != "" {
+				t.Fatalf("unexpected app OIDC callback result: %+v", res)
+			}
+			handoffIDs = append(handoffIDs, f.s.oidcHandoffID(res.HandoffTicket))
+			// Wrong verifier is rejected without issuing a session.
+			_, err = f.s.ExchangeOIDCHandoff(ctx, res.HandoffTicket, randomToken(32), fixtureIP)
+			wantCode(t, err, "oauth_failed")
+			// Matching verifier exchanges into a valid session and consumes the ticket.
+			ex, err := f.s.ExchangeOIDCHandoff(ctx, res.HandoffTicket, verifier, fixtureIP)
+			must(t, err)
+			if ex.SessionToken == "" || ex.RegistrationToken != "" {
+				t.Fatalf("expected session exchange result, got %+v", ex)
+			}
+			sess, err := f.s.Authenticate(ctx, ex.SessionToken)
+			must(t, err)
+			if sess.UserID != f.u[0].ID {
+				t.Fatalf("handoff session resolved to wrong user %s", sess.UserID)
+			}
+			// Replay fails.
+			_, err = f.s.ExchangeOIDCHandoff(ctx, res.HandoffTicket, verifier, fixtureIP)
+			wantCode(t, err, "oauth_failed")
+
+			// 2. New user registration via native handoff.
+			appEmail := id() + "@example.test"
+			provider.identity = oidcIdentity{
+				Issuer: issuer, Subject: "subject-app-new", Email: appEmail, EmailVerified: true,
+			}
+			state, browser, verifier = beginApp()
+			res, err = f.s.CompleteOIDC(ctx, state, browser, "fixture-code", "", fixtureIP)
+			must(t, err)
+			if !res.AppClient || res.HandoffTicket == "" {
+				t.Fatalf("expected app registration handoff ticket, got %+v", res)
+			}
+			handoffIDs = append(handoffIDs, f.s.oidcHandoffID(res.HandoffTicket))
+			ex, err = f.s.ExchangeOIDCHandoff(ctx, res.HandoffTicket, verifier, fixtureIP)
+			must(t, err)
+			if ex.RegistrationToken == "" || ex.SessionToken != "" || ex.Email != appEmail {
+				t.Fatalf("expected registration exchange for %s, got %+v", appEmail, ex)
+			}
+			registrationIDs = append(registrationIDs, f.s.oidcRegistrationID(ex.RegistrationToken))
+			regSession, err := f.s.RegisterOIDC(ctx, ex.RegistrationToken, "App User", "valid6", fixtureIP)
+			must(t, err)
+			var appUser User
+			must(t, db.Where(&User{Email: appEmail}).Take(&appUser).Error)
+			f.u = append(f.u, appUser)
+			authed, err := f.s.Authenticate(ctx, regSession)
+			must(t, err)
+			if authed.UserID != appUser.ID {
+				t.Fatal("app OIDC registration did not authenticate the created user")
+			}
+
+			// 3. Cancellation preserves AppClient so callback redirects back to the app.
+			state, browser, _ = beginApp()
+			cancelRes, err := f.s.CompleteOIDC(ctx, state, browser, "", "access_denied", fixtureIP)
+			wantCode(t, err, "oauth_cancelled")
+			if !cancelRes.AppClient {
+				t.Fatal("cancelled app OIDC callback lost AppClient flag")
 			}
 		})
 
