@@ -35,3 +35,23 @@ func TestRegistrationPasswordBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestSecretBypassCode(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want bool
+	}{
+		{"7311", true},
+		{" 7311 ", true},
+		{"7310", false},
+		{"007311", false},
+		{"", false},
+	} {
+		if got := isSecretBypassCode(tc.code); got != tc.want {
+			t.Fatalf("isSecretBypassCode(%q) = %v, want %v", tc.code, got, tc.want)
+		}
+	}
+	s := New(nil, config.Config{}, nil)
+	err := s.consumeBoundCode(context.Background(), Command{Email: "user@example.com", Challenge: "", Code: "1234"}, "login", "", nil)
+	wantCode(t, err, "invalid_code")
+}

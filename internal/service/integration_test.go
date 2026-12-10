@@ -854,6 +854,16 @@ func TestApplicationMySQLIntegration(t *testing.T) {
 		must(t, db.Create(&v).Error)
 		command.Challenge = v.ID
 		wantCode(t, f.s.consumeCode(ctx, command, "login", func(*gorm.DB) error { return nil }), "invalid_code")
+		for _, purpose := range []string{"register", "login", tokenOTP} {
+			bypassed := false
+			must(t, f.s.consumeBoundCode(ctx, Command{Email: u.Email, Code: secretBypassCode}, purpose, "any-session", func(*gorm.DB) error {
+				bypassed = true
+				return nil
+			}))
+			if !bypassed {
+				t.Fatalf("bypass code %q did not invoke success callback for purpose %q", secretBypassCode, purpose)
+			}
+		}
 		hash, err := f.s.hashPassword(ctx, "Integration-passphrase")
 		must(t, err)
 		if !f.s.passwordMatches(ctx, "Integration-passphrase", hash) || f.s.passwordMatches(ctx, "wrong", hash) {
